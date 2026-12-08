@@ -1,0 +1,71 @@
+# Teendőkezelés BB10-en: megvalósíthatósági kutatás
+
+*2026-12-08. Csak ingyenes megoldások. Kód nincs, ez döntés-előkészítés.*
+
+## Rövid válasz
+
+Nem kell új teendőkezelő app. A cél: a gyári **Remember** app maradjon a felület, mögé egy saját **háttérszinkron-szolgáltatás** (headless .bar) kerüljön, ami a Remember adatbázisát (BB10 PIM „Notebook” API) összeköti egy vagy több külső szolgáltatással API-n keresztül. Első célpont: **Todoist**, második: **Vikunja** (CalDAV vagy REST).
+
+Mielőtt bármit fejlesztünk, érdemes 5 percben kipróbálni a meglévő gyári utat (Outlook.com fiók, lásd lent).
+
+## 1. Mit tud a BB10 gyárilag?
+
+| Út | Teendők a Remember-be | Állapot 2026-ban |
+|---|---|---|
+| **Exchange ActiveSync (Outlook.com / Office 365)** | Igen, ez volt a „régen Office-szal működött” út. Outlook.com-nál a feladatok szinkronizálódtak (a jegyzetek nem). | **Kockázatos.** A Microsoft 2026. március 1-jétől az Exchange Online-ban letiltja a 16.1 alatti EAS klienseket; a BB10 csak EAS 14.1-ig tud. Az Outlook.com is Exchange Online-on fut, így valószínűleg ez is érintett, de eszközön kell ellenőrizni. |
+| **CalDAV (BB10 beépített)** | **Nem.** A BB10 CalDAV-fiókja csak naptárt szinkronizál, a VTODO feladatokat nem viszi a Remember-be (ownCloud-felhasználók tapasztalata). | Nem jó út. |
+| **Google (Gmail fiók)** | Nem, a Google Sync (EAS) rég megszűnt magánfiókoknál. | Nem jó út. |
+| **Evernote-integráció** | Jegyzetekre szólt, lásd a jegyzetes kutatást. | Gyakorlatilag halott. |
+
+**Teszt Akosnak (0 fejlesztés):** Passporton új Outlook.com/Microsoft fiók hozzáadása, „Tasks” szinkron bekapcsolva. Ha 2026-ban még szinkronizál, a Microsoft To Do lehet a legolcsóbb megoldás. Ha nem (várható), marad a saját szinkronszolgáltatás.
+
+## 2. Saját szinkronszolgáltatás (javasolt)
+
+**Hogyan:** a Cascades SDK `bb::pim::notebook` API-ja (NotebookService, Notebook, NotebookEntry) harmadik fél appnak is engedi a Remember bejegyzéseinek olvasását/írását (`access_pimdomain_notebooks` jogosultság). A Remember feladat = NotebookEntry státusszal (nem teendő / nyitott / kész), határidővel, emlékeztetővel, leírással. Egy headless .bar (BB10.2+) a háttérben futhat, figyelheti a változásokat és időzítve szinkronizálhat.
+
+**Felépítés:**
+- egy közös szinkronmag (mezőleképezés, ütközéskezelés, „utolsó szinkron” token, offline sor),
+- szolgáltatónként egy adapter (Todoist, Vikunja, később To Do / Google Tasks),
+- egy kis beállító UI (fiók hozzáadása, melyik lista melyik Remember-mappába megy),
+- **ugyanez a mag szolgálja ki a jegyzeteket is** (a Remember-ben a jegyzet is NotebookEntry), ezért a két kutatás egy közös appba fut ki.
+
+**Kockázatok / ellenőrizendő (spike, 1-2 nap):**
+1. Létrehozható-e saját Notebook (mappa) saját fiók alatt, és látja-e a Remember? Ha nem, a helyi fiók alatti mappa is jó.
+2. Kap-e a headless app értesítést a Remember-beli változásról (NotebookService jelek), vagy pollingolni kell.
+3. TLS: a BB10 régi TLS-e miatt az openberry-maps mbedTLS rétegét (GPL-3) kell újrahasznosítani, mint a felhős kliensnél.
+4. Fordító: C++03, kivételek nélkül, ez a JSON/iCal parsernél számít.
+
+## 3. Szolgáltatások összevetése (teendők)
+
+| Szolgáltatás | API | Ingyenes? | Auth BB10-ről | Megjegyzés |
+|---|---|---|---|---|
+| **Todoist** (Akos kedvence) | Unified API v1 (REST + Sync, inkrementális sync tokennel) | Igen, a Beginner csomagban is van API (5 projekt, projektenként 300 feladat) | Személyes API token bemásolva (legegyszerűbb) vagy OAuth | Nincs CalDAV, saját adapter kell. A Sync végpont pont erre való: egy kérés = sok változás. **1. célpont.** |
+| **Vikunja** (most használt, privát) | CalDAV (VTODO, „early alpha”) + teljes REST API | Igen, saját szerver | API token (`tk_`, CalDAV jogosultsággal) | REST-tel stabilabb, mint az alfás CalDAV. **2. célpont.** |
+| **Microsoft To Do** | Graph `/me/todo/lists` | Igen | Device code flow | Az app-regisztrációhoz Entra tenant kell (ugyanaz a gond, mint a OneDrive-nál a bb-cloud-research-ben). Ha az EAS-teszt működik, nem kell. |
+| **Google Tasks** | Tasks API v1 | Igen, bőkezű kvóta | OAuth (loopback vagy kód bemásolása) | Egyszerű modell (lista + feladat), jó 3. adapter. |
+| **Dropbox / MEGA / Proton / Google Drive** | Csak fájltár | | | Nincs bennük teendő-szolgáltatás. Elvileg lehetne egy `todo.txt` / Markdown fájl a drive-on, de ezzel elveszne az okos teendőkezelő (Todoist) előnye. Csak tartalékként. |
+
+## 4. Javasolt sorrend
+
+1. Akos: Outlook.com EAS-teszt a Passporton (5 perc).
+2. Spike: Notebook API próba-.bar, ami létrehoz egy mappát és egy feladatot a Remember-ben (Gemini-feladatnak jó, jól körülhatárolt).
+3. Todoist adapter, egyirányú (Todoist → Remember), aztán kétirányú.
+4. Vikunja adapter.
+5. Opcionálisan To Do / Google Tasks.
+
+## Nyitott kérdések Akosnak
+- Todoist-fiókod ingyenes vagy Pro? (Ingyenesen 5 projekt a határ.)
+- Kell-e Vikunja, vagy átállnál Todoistra, ha az működik a telefonon?
+- A teendők és jegyzetek egy közös appban legyenek (javasolt)?
+
+## Források
+- [Remember + CalDAV nem szinkronizál (ownCloud fórum)](https://central.owncloud.org/t/blackberry-10-remember-tasks-and-notes/6726)
+- [Remember szinkron EAS-en: Outlook.com feladat igen, jegyzet nem (CrackBerry)](https://forums.crackberry.com/blackberry-10-os-f269/syncing-remember-notes-via-exchange-eas-not-working-1172342/)
+- [Exchange Online: EAS 16.1 alatt tiltás 2026-03-01-től (Office365ITPros)](https://office365itpros.com/2025/12/16/exchange-activesync-161/)
+- [BB10 10.2.1: EAS 14.1 támogatás (LSUHSC PDF)](https://www.lsuhsc.edu/admin/it/email/Documents/BlackBerry_10_2_1_Changes.pdf)
+- [Todoist API v1](https://developer.todoist.com/api/v1/), [Todoist API hozzáférés 2026 (Activepieces)](https://www.activepieces.com/blog/todoist-api-authentication-limits-and-access-2026)
+- [Vikunja CalDAV dokumentáció](https://vikunja.io/docs/caldav)
+- [Microsoft To Do Graph API](https://learn.microsoft.com/graph/todo-concept-overview)
+- [Google Tasks API kvóták](https://developers.google.com/tasks/pricing)
+- [BB10 Hub/headless integrációs tippek](https://hecgeek.blogspot.com/2014/05/tips-for-hub-integration-on-blackberry.html)
+- [Cascades minták (accounts, PIM)](https://blackberry.github.io/Cascades-Samples/accounts.html)
