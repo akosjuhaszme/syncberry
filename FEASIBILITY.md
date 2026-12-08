@@ -6,7 +6,7 @@
 
 Nem kell új teendőkezelő app. A cél: a gyári **Remember** app maradjon a felület, mögé egy saját **háttérszinkron-szolgáltatás** (headless .bar) kerüljön, ami a Remember adatbázisát (BB10 PIM „Notebook” API) összeköti egy vagy több külső szolgáltatással API-n keresztül. Első célpont: **Todoist**, második: **Vikunja** (CalDAV vagy REST).
 
-Mielőtt bármit fejlesztünk, érdemes 5 percben kipróbálni a meglévő gyári utat (Outlook.com fiók, lásd lent).
+**Frissítés 2026-12-08:** Akos kipróbálta, az Outlook.com/Office fiók felvétele a Passporton nem sikerült. A gyári Exchange-út tehát kiesett, marad a saját szinkronszolgáltatás.
 
 ## 1. Mit tud a BB10 gyárilag?
 
@@ -47,7 +47,7 @@ Mielőtt bármit fejlesztünk, érdemes 5 percben kipróbálni a meglévő gyár
 
 ## 4. Javasolt sorrend
 
-1. Akos: Outlook.com EAS-teszt a Passporton (5 perc).
+1. ~~Akos: Outlook.com EAS-teszt~~ – nem sikerült (2026-12-08), ez az út kiesett.
 2. Spike: Notebook API próba-.bar, ami létrehoz egy mappát és egy feladatot a Remember-ben (Gemini-feladatnak jó, jól körülhatárolt).
 3. Todoist adapter, egyirányú (Todoist → Remember), aztán kétirányú.
 4. Vikunja adapter.
