@@ -46,6 +46,9 @@ Nem kell új teendőkezelő app. A cél: a gyári **Remember** app maradjon a fe
 | **Google Tasks** | Tasks API v1 | Igen, bőkezű kvóta | OAuth (loopback vagy kód bemásolása) | Egyszerű modell (lista + feladat), jó 3. adapter. |
 | **Dropbox / MEGA / Proton / Google Drive** | Csak fájltár | | | Nincs bennük teendő-szolgáltatás. Elvileg lehetne egy `todo.txt` / Markdown fájl a drive-on, de ezzel elveszne az okos teendőkezelő (Todoist) előnye. Csak tartalékként. |
 
+## Döntés (Akos, 2026-12-09)
+Teendők: **TickTick** (Todoist helyett). Jegyzetek: **Notion**.
+
 ## 4. Javasolt sorrend
 
 1. ~~Akos: Outlook.com EAS-teszt~~ – nem sikerült (2026-12-08), ez az út kiesett.
