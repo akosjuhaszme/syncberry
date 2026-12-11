@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: MIT
+#ifndef TICKTICKPARSE_H
+#define TICKTICKPARSE_H
+
+#include <QDateTime>
+#include <QList>
+#include <QString>
+#include <QVariant>
+
+struct TtProject {
+    QString id;
+    QString name;
+    bool isNote;   // kind == "NOTE"
+    bool closed;   // archived list
+};
+
+struct TtTask {
+    QString id;
+    QString projectId;
+    QString title;
+    QString text;      // content/desc + checklist items, plain text
+    QDateTime due;     // invalid if none
+    bool completed;
+    bool isNote;       // kind == "NOTE"
+};
+
+// TickTick dates look like "2019-11-13T03:00:00+0000". Returns local time, invalid on error.
+QDateTime ttParseDate(const QString &s);
+QList<TtProject> ttParseProjects(const QVariant &json);
+// The body of GET /project/{id}/data: {"project":{...},"tasks":[...]}.
+QList<TtTask> ttParseProjectData(const QVariant &json);
+
+#endif

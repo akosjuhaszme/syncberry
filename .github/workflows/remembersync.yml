@@ -1,0 +1,23 @@
+name: remembersync-bar
+on:
+  push:
+    branches: [main]
+    paths: ['app/**', '.github/workflows/remembersync.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  bar:
+    runs-on: ubuntu-24.04
+    container: ghcr.io/xiazy/blackberry10-toolchain@sha256:60ce49510a37ed92368cca010bbaabf97b12d209b9fab179e8491b266bb2578f
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build unsigned dev .bar
+        env:
+          BB10_CONFIGURATION: Device-CMake
+        run: bb10-build app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: remembersync-dev-bar
+          path: app/build/*.bar
+          if-no-files-found: error
