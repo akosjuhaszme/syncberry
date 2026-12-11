@@ -23,6 +23,7 @@ static QString resultName(NotebookServiceResult::Type r)
     case NotebookServiceResult::NonExistentNotebookEntry: return "NonExistentNotebookEntry";
     case NotebookServiceResult::ParentNotebookNotAllowed: return "ParentNotebookNotAllowed";
     case NotebookServiceResult::OperationNotAllowed: return "OperationNotAllowed";
+    default: break;
     }
     return QString::number(int(r));
 }
@@ -121,6 +122,28 @@ void NotebookTester::createTestData()
     note.setStatus(NotebookEntryStatus::NotActionable);
     r = m_service->addNotebookEntry(&note, target.id());
     append(QString("Jegyzet írása: %1, id=%2").arg(resultName(r), note.id().toString()));
+
+    // Notes: the status set before adding was read back as "open" in the first run.
+    // Try (a) forcing it after adding, (b) writing into the built-in Notes folder.
+    r = m_service->setNotebookEntryStatus(note.id(), NotebookEntryStatus::NotActionable);
+    append(QString("Jegyzet státusz utólag 'jegyzet'-re: %1 -> most: %2")
+               .arg(resultName(r), statusName(m_service->notebookEntry(note.id()).status())));
+    Notebook notesBook;
+    for (int i = 0; i < books.size(); ++i)
+        if (books.at(i).name().contains(QLatin1String("Notes")))
+            notesBook = books.at(i);
+    if (notesBook.isValid()) {
+        NotebookEntry note2;
+        note2.setTitle("Teszt jegyzet (Notes mappa) " + QDateTime::currentDateTime().toString("MM.dd hh:mm"));
+        NotebookEntryDescription d2;
+        d2.setText("Gyári jegyzetmappába írva. Ékezetek: árvíztűrő tükörfúrógép.");
+        note2.setDescription(d2);
+        note2.setStatus(NotebookEntryStatus::NotActionable);
+        r = m_service->addNotebookEntry(&note2, notesBook.id());
+        append(QString("Jegyzet a '%1' mappába: %2, id=%3 -> státusz: %4")
+                   .arg(notesBook.name(), resultName(r), note2.id().toString(),
+                        statusName(m_service->notebookEntry(note2.id()).status())));
+    }
 
     // Read back what the database stored.
     NotebookEntryFilter f;
