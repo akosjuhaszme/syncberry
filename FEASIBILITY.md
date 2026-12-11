@@ -35,6 +35,13 @@ Nem kell új teendőkezelő app. A cél: a gyári **Remember** app maradjon a fe
 3. TLS: a BB10 régi TLS-e miatt az openberry-maps mbedTLS rétegét (GPL-3) kell újrahasznosítani, mint a felhős kliensnél.
 4. Fordító: C++03, kivételek nélkül, ez a JSON/iCal parsernél számít.
 
+## Spike eredménye (2026-12-11, Passport, OS 10.3.3)
+A `spike/` próba-.bar a Passporton futott:
+- 3 gyári mappa: „Unfiled Entries - Tasks” (18:1, alapértelmezett), „Unfiled Entries - Notes” (18:2), „Flagged Messages” (18:3, nem írható).
+- **Saját mappa létrehozása: siker** (`addNotebook`, a gyári fiók alatt, id 18:4). **Feladat írása: siker** határidővel. A bejegyzések a Remember-ben megjelentek.
+- **Változásjelek működnek:** a Remember-ben kipipált feladatnál azonnal jött „módosítva” jel, és az adatbázis-revízió is olvasható. Ez a kétirányú szinkron alapja.
+- Nyitott kérdés: a jegyzetnek írt bejegyzést (NotActionable) „nyitott” feladatként olvastuk vissza, ezt a v0.0.2 vizsgálja. Kódolás: Qt 4-ben be kell állítani az UTF-8 kodeket a C-sztringekhez (v0.0.2-ben javítva).
+
 ## 3. Szolgáltatások összevetése (teendők)
 
 | Szolgáltatás | API | Ingyenes? | Auth BB10-ről | Megjegyzés |
