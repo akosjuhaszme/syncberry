@@ -1,0 +1,102 @@
+# Aider + free Gemini works on an issue unattended and opens/updates a draft PR.
+# Trigger: the repo owner adds the "gemini" label to an issue. To retry, remove
+# and re-add the label: the branch gemini/issue-N is rebuilt from scratch and the
+# existing draft PR is updated. Notes for a retry go into the issue text.
+# Every edit is checked with .github/scripts/ai-check.sh (lint + host tests +
+# BB10 .bar build); failures are fed back to the model automatically.
+# Setup and background: https://github.com/akosjuhaszme/aider-gemini-free-tier-fix
+name: aider-gemini
+on:
+  issues:
+    types: [labeled]
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+concurrency:
+  group: aider-gemini-${{ github.event.issue.number }}
+  cancel-in-progress: true
+jobs:
+  aider:
+    # only the owner: the issue text becomes the prompt of an agent that can push
+    if: github.event.label.name == 'gemini' && github.event.sender.login == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      BRANCH: gemini/issue-${{ github.event.issue.number }}
+      BASE: ${{ github.event.repository.default_branch }}
+      GH_TOKEN: ${{ github.token }}
+      AI_CHECK_IMAGE: bb10-check
+      TOOLCHAIN: ghcr.io/xiazy/blackberry10-toolchain@sha256:60ce49510a37ed92368cca010bbaabf97b12d209b9fab179e8491b266bb2578f
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install aider
+        run: pip install --quiet aider-chat
+      - name: Prepare BB10 toolchain image for the build check
+        run: |
+          printf 'FROM %s\nRUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq qttools5-dev-tools >/dev/null\n' "$TOOLCHAIN" \
+            | docker build -q -t "$AI_CHECK_IMAGE" -
+      - name: Fetch launcher and fallback settings
+        run: |
+          base=https://raw.githubusercontent.com/akosjuhaszme/aider-gemini-free-tier-fix/main
+          curl -fsSL -o /tmp/gemini-common.sh "$base/scripts/gemini-common.sh"
+          curl -fsSL -o /tmp/aider-gemini.sh  "$base/scripts/aider-gemini.sh"
+          curl -fsSL -o /tmp/model-settings.yml "$base/config/.aider.model.settings.yml.example"
+      - name: Run aider on the issue (with automatic build check)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          ISSUE_TITLE: ${{ github.event.issue.title }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
+          GEMINI_MODELS: gemini-3-flash-preview gemini-3.7-flash gemini-3.5-flash-lite
+        run: |
+          git config user.name  "aider-gemini[bot]"
+          git config user.email "aider-gemini@users.noreply.github.com"
+          git checkout -B "$BRANCH"
+          {
+            printf 'Implement GitHub issue #%s: %s\n\n%s\n\n' "$ISSUE_NUMBER" "$ISSUE_TITLE" "$ISSUE_BODY"
+            printf 'Rules: follow .github/AI_CONVENTIONS.md exactly.\n'
+            printf 'Keep the change small and focused on this issue. The build check runs after every edit; fix every error it reports.\n'
+          } > /tmp/task.md
+          common=(--yes-always --no-gitignore --no-auto-lint --map-tokens 1024 --no-stream --timeout 90
+                  --edit-format diff --weak-model gemini/gemini-3.1-flash-lite
+                  --model-settings-file /tmp/model-settings.yml
+                  --read .github/AI_CONVENTIONS.md
+                  --test-cmd "bash .github/scripts/ai-check.sh" --auto-test)
+          bash /tmp/aider-gemini.sh "${common[@]}" --message-file /tmp/task.md || true
+          # One more round if the check still fails after aider's own retries.
+          if ! bash .github/scripts/ai-check.sh > /tmp/check.txt 2>&1; then
+            { printf 'The build check still fails. Fix these errors (output of bash .github/scripts/ai-check.sh):\n\n'
+              cat /tmp/check.txt; } > /tmp/fix.md
+            bash /tmp/aider-gemini.sh "${common[@]}" --message-file /tmp/fix.md || true
+          fi
+      - name: Final check, push and open or update the draft PR
+        env:
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          ISSUE_TITLE: ${{ github.event.issue.title }}
+        run: |
+          if [ "$(git rev-list --count "origin/$BASE..HEAD")" = "0" ]; then
+            echo "Aider made no changes."; exit 0
+          fi
+          if bash .github/scripts/ai-check.sh > /tmp/check.txt 2>&1; then status="passed"; prefix=""
+          else status="FAILED"; prefix="[check failing] "; fi
+          cat /tmp/check.txt
+          git push --force -u origin "$BRANCH"
+          run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          { printf 'Draft by Aider + Gemini for #%s. Needs human review and a device test before merging.\n\n' "$ISSUE_NUMBER"
+            printf 'Build check (lint, host tests, BB10 .bar): **%s** ([run log](%s))\n\n' "$status" "$run"
+            printf '<details><summary>Check output</summary>\n\n```\n'; tail -n 60 /tmp/check.txt; printf '```\n</details>\n'; } > /tmp/body.md
+          pr=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number')
+          if [ -n "$pr" ]; then
+            gh pr edit "$pr" --title "${prefix}${ISSUE_TITLE} (Gemini draft)" --body-file /tmp/body.md
+          else
+            gh pr create --draft --base "$BASE" --head "$BRANCH" \
+              --title "${prefix}${ISSUE_TITLE} (Gemini draft)" --body-file /tmp/body.md
+          fi
+          # PRs and pushes made with GITHUB_TOKEN don't trigger other workflows; start the build explicitly.
+          gh workflow run remembersync.yml --ref "$BRANCH" || echo "Could not start remembersync.yml"
