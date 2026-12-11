@@ -40,7 +40,9 @@ A `spike/` próba-.bar a Passporton futott:
 - 3 gyári mappa: „Unfiled Entries - Tasks” (18:1, alapértelmezett), „Unfiled Entries - Notes” (18:2), „Flagged Messages” (18:3, nem írható).
 - **Saját mappa létrehozása: siker** (`addNotebook`, a gyári fiók alatt, id 18:4). **Feladat írása: siker** határidővel. A bejegyzések a Remember-ben megjelentek.
 - **Változásjelek működnek:** a Remember-ben kipipált feladatnál azonnal jött „módosítva” jel, és az adatbázis-revízió is olvasható. Ez a kétirányú szinkron alapja.
-- Nyitott kérdés: a jegyzetnek írt bejegyzést (NotActionable) „nyitott” feladatként olvastuk vissza, ezt a v0.0.2 vizsgálja. Kódolás: Qt 4-ben be kell állítani az UTF-8 kodeket a C-sztringekhez (v0.0.2-ben javítva).
+- **Jegyzet vagy feladat (v0.0.2):** azt, hogy egy bejegyzés jegyzet vagy feladat, a *mappa* dönti el, nem a státusz. A saját mappába írt bejegyzés mindig feladat lesz, még utólagos `setNotebookEntryStatus(NotActionable)` után is. A gyári „Unfiled Entries - Notes” mappába írt bejegyzés jegyzet lesz, és a Remember is jegyzetként mutatja („Note - BlackBerry 10 Device”). **Terv:** TickTick-listák → saját feladatmappák, Notion-jegyzetek → a gyári Notes mappa (a Notion-oldal/-adatbázis neve címkében vagy a címben).
+- **Kódolás:** Qt 4-ben be kell állítani az UTF-8 kodeket a C-sztringekhez. A v0.0.2-ben javítva, az ékezetek rendben vannak.
+- **A spike-kal minden fő kockázat lezárult.**
 
 ## 3. Szolgáltatások összevetése (teendők)
 
