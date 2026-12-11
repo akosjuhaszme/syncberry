@@ -44,6 +44,11 @@ A `spike/` próba-.bar a Passporton futott:
 - **Kódolás:** Qt 4-ben be kell állítani az UTF-8 kodeket a C-sztringekhez. A v0.0.2-ben javítva, az ékezetek rendben vannak.
 - **A spike-kal minden fő kockázat lezárult.**
 
+## TickTick jegyzetek (2026-12-11)
+- A TickTick a jegyzeteket **listaszinten** különbözteti meg: az Open API-ban a projekt (lista) `kind` mezője `"TASK"` vagy `"NOTE"` (Create Project leírás). A feladatoknak is van `kind` mezőjük (a hivatalos példában `"TEXT"`, a nem hivatalos kliensek szerint a jegyzetlistákban `"NOTE"`, a pipálós listás feladatoknál pedig `"CHECKLIST"`). Ezt egy valós fiókon kell ellenőrizni.
+- Hivatalos végpontok: `GET /open/v1/project` (listák), `GET /open/v1/project/{id}/data` (lista + feladatai), és van végpont a kész feladatok listázására is.
+- **Ez pontosan illik a Remember-modellhez:** `kind=TASK` lista → saját Remember feladatmappa, `kind=NOTE` lista → a gyári Notes mappa (a lista neve címkeként). Így a TickTick egymagában lefedheti a teendőket *és* a jegyzeteket, a Notion pedig opcionális második jegyzetforrás lesz.
+
 ## 3. Szolgáltatások összevetése (teendők)
 
 | Szolgáltatás | API | Ingyenes? | Auth BB10-ről | Megjegyzés |
