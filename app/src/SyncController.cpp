@@ -2,10 +2,10 @@
 #include "SyncController.h"
 
 #include <QDateTime>
-#include <QNetworkAccessManager>
-#include <QNetworkReply>
-#include <QNetworkRequest>
-#include <QSslError>
+#include <QtNetwork/QNetworkAccessManager>
+#include <QtNetwork/QNetworkReply>
+#include <QtNetwork/QNetworkRequest>
+#include <QtNetwork/QSslError>
 #include <QUrl>
 #include <bb/data/JsonDataAccess>
 #include <bb/system/Clipboard>
