@@ -20,7 +20,7 @@ errors() {  # print the interesting lines of a build log
 }
 
 section "Lint"
-bad=$(git ls-files -co --exclude-standard -- '*.qml' | grep -v '^app/assets/' || true)
+bad=$(git ls-files -co --exclude-standard -- '*.qml' | grep -vE '^(app/assets|spike/assets)/' || true)
 if [ -n "$bad" ]; then
   echo "ERROR: QML files must live in app/assets/ (use ComponentDefinition source \"asset:///Name.qml\"): $bad"
   fail=1
