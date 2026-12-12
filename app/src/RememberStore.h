@@ -9,7 +9,7 @@
 #include <QStringList>
 #include <bb/pim/notebook/NotebookService>
 
-// Writes TickTick data into the native Remember database (one-way, v0.1).
+// Writes TickTick data into the native Remember database (one-way, SyncBerry v0.1).
 // Remember decides note vs task by the folder: task lists get their own
 // folders, NOTE lists go into the built-in "Unfiled Entries - Notes" folder.
 class RememberStore

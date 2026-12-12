@@ -1,7 +1,7 @@
 import bb.cascades 1.2
 
 Page {
-    titleBar: TitleBar { title: "Remember Sync" }
+    titleBar: TitleBar { title: "SyncBerry" }
     actions: [
         ActionItem {
             title: "Szinkron"
