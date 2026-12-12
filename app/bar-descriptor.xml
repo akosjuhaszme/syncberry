@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <qnx xmlns="http://www.qnx.com/schemas/application/1.0">
-    <id>com.github.akosjuhaszme.remembersync</id>
-    <name>Remember Sync</name>
-    <versionNumber>0.1.0</versionNumber>
+    <id>com.github.akosjuhaszme.syncberry</id>
+    <name>SyncBerry</name>
+    <versionNumber>0.1.1</versionNumber>
     <buildId>1</buildId>
     <author>akosjuhaszme</author>
     <initialWindow>
@@ -11,7 +11,7 @@
     <!-- Used by CI (bb10-build with BB10_CONFIGURATION=Device-CMake). -->
     <configuration name="Device-CMake">
         <platformArchitecture>armle-v7</platformArchitecture>
-        <asset path="build/cmake/arm/o.le-v7-g/remembersync" entry="true" type="Qnx/Elf">remembersync</asset>
+        <asset path="build/cmake/arm/o.le-v7-g/syncberry" entry="true" type="Qnx/Elf">syncberry</asset>
     </configuration>
     <icon>
         <image>assets/icon.png</image>

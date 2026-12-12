@@ -1,4 +1,4 @@
-# Remember Sync (v0.1)
+# SyncBerry (v0.1)
 
 TickTick → BlackBerry 10 Remember, egyirányú szinkron. Natív Cascades app.
 

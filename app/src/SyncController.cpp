@@ -74,7 +74,7 @@ QNetworkReply *SyncController::get(const QString &path)
     QNetworkRequest req(QUrl(QString::fromLatin1(kApiBase) + path));
     req.setRawHeader("Authorization", "Bearer " + m_settings.value("token").toString().toLatin1());
     req.setRawHeader("Accept", "application/json");
-    req.setRawHeader("User-Agent", "RememberSync/0.1 (BlackBerry 10)");
+    req.setRawHeader("User-Agent", "SyncBerry/0.1 (BlackBerry 10)");
     return m_net->get(req);
 }
 

@@ -14,8 +14,8 @@ Q_DECL_EXPORT int main(int argc, char **argv)
     QTextCodec::setCodecForCStrings(QTextCodec::codecForName("UTF-8"));
     QTextCodec::setCodecForTr(QTextCodec::codecForName("UTF-8"));
     Application app(argc, argv);
-    QCoreApplication::setOrganizationName("RememberSync");
-    QCoreApplication::setApplicationName("RememberSync");
+    QCoreApplication::setOrganizationName("SyncBerry");
+    QCoreApplication::setApplicationName("SyncBerry");
     SyncController sync;
     QmlDocument *qml = QmlDocument::create("asset:///main.qml").parent(&app);
     qml->setContextProperty("sync", &sync);
