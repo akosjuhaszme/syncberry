@@ -17,9 +17,19 @@ concurrency:
   group: aider-gemini-${{ github.event.issue.number }}
   cancel-in-progress: true
 jobs:
-  aider:
-    # only the owner: the issue text becomes the prompt of an agent that can push
+  # Free AI day gate: outside this project's day the issue is queued (ai-queued) instead.
+  # Schedule: https://github.com/akosjuhaszme/claude-usage-guardrail/blob/master/free-ai/schedule.yml
+  gate:
     if: github.event.label.name == 'gemini' && github.event.sender.login == github.repository_owner
+    permissions:
+      issues: write
+    uses: akosjuhaszme/claude-usage-guardrail/.github/workflows/ai-gate.yml@master
+    with:
+      project: bb-passport
+  aider:
+    needs: gate
+    # only the owner: the issue text becomes the prompt of an agent that can push
+    if: needs.gate.outputs.allowed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 75
     env:
