@@ -8,6 +8,7 @@
 #include <QList>
 #include <QObject>
 #include <QSet>
+#include <QTimer>
 #include <QSettings>
 #include <QString>
 
@@ -43,6 +44,7 @@ signals:
 private slots:
     void onProjectsReply();
     void onProjectDataReply();
+    void onAutoSync();
 
 private:
     QNetworkReply *get(const QString &path);
@@ -64,6 +66,7 @@ private:
     QSet<QString> m_seenTasks;
     int m_written;
     int m_errors;
+    QTimer m_autoTimer;
 };
 
 #endif

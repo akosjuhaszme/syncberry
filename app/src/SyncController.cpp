@@ -25,6 +25,19 @@ SyncController::SyncController(QObject *parent)
 {
     append(hasToken() ? "Token beállítva. Nyomd meg a Szinkron gombot."
                       : "Add meg a TickTick API tokent (TickTick web: Beállítások > Fiók > API Token).");
+
+    connect(&m_autoTimer, SIGNAL(timeout()), this, SLOT(onAutoSync()));
+    m_autoTimer.start(30 * 60 * 1000);
+    if (hasToken())
+        QTimer::singleShot(3000, this, SLOT(onAutoSync()));
+}
+
+void SyncController::onAutoSync()
+{
+    if (!hasToken() || m_busy)
+        return;
+    append(QString::fromUtf8("Automatikus szinkron indul."));
+    syncNow();
 }
 
 bool SyncController::hasToken() const
