@@ -1,0 +1,169 @@
+
+---
+events:
+  -
+    kind: "message-v1"
+    backtrace:
+      - "/usr/share/cmake-3.31/Modules/CMakeDetermineSystem.cmake:200 (message)"
+      - "CMakeLists.txt:4 (project)"
+    message: |
+      The target system is: Generic -  - armv7
+      The host system is: Linux - 7.0.0-1024-azure - x86_64
+  -
+    kind: "message-v1"
+    backtrace:
+      - "/usr/share/cmake-3.31/Modules/CMakeDetermineCompilerId.cmake:17 (message)"
+      - "/usr/share/cmake-3.31/Modules/CMakeDetermineCompilerId.cmake:64 (__determine_compiler_id_test)"
+      - "/usr/share/cmake-3.31/Modules/CMakeDetermineCXXCompiler.cmake:126 (CMAKE_DETERMINE_COMPILER_ID)"
+      - "CMakeLists.txt:4 (project)"
+    message: |
+      Compiling the CXX compiler identification source file "CMakeCXXCompilerId.cpp" succeeded.
+      Compiler: /usr/local/bin/bb10-c++ 
+      Build flags: -O0;-g3
+      Id flags:  
+      
+      The output was:
+      0
+      
+      
+      Compilation of the CXX compiler identification source "CMakeCXXCompilerId.cpp" produced "a.out"
+      
+      The CXX compiler identification is Clang, found in:
+        /src/app/build/cmake/CMakeFiles/3.31.6/CompilerIdCXX/a.out
+      
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/usr/share/cmake-3.31/Modules/CMakeDetermineCompilerABI.cmake:74 (try_compile)"
+      - "/usr/share/cmake-3.31/Modules/CMakeTestCXXCompiler.cmake:26 (CMAKE_DETERMINE_COMPILER_ABI)"
+      - "CMakeLists.txt:4 (project)"
+    checks:
+      - "Detecting CXX compiler ABI info"
+    directories:
+      source: "/src/app/build/cmake/CMakeFiles/CMakeScratch/TryCompile-2azDIe"
+      binary: "/src/app/build/cmake/CMakeFiles/CMakeScratch/TryCompile-2azDIe"
+    cmakeVariables:
+      CMAKE_CXX_COMPILER_CLANG_SCAN_DEPS: "CMAKE_CXX_COMPILER_CLANG_SCAN_DEPS-NOTFOUND"
+      CMAKE_CXX_FLAGS: "-O0 -g3"
+      CMAKE_CXX_FLAGS_DEBUG: "-g"
+      CMAKE_CXX_SCAN_FOR_MODULES: "OFF"
+      CMAKE_EXE_LINKER_FLAGS: ""
+      CMAKE_MODULE_PATH: "/opt/bb10-cmake;/opt/bb10-cmake"
+      CMAKE_USER_MAKE_RULES_OVERRIDE_CXX: "/opt/bb10-cmake/BB10LinkRules.cmake"
+    buildResult:
+      variable: "CMAKE_CXX_ABI_COMPILED"
+      cached: true
+      stdout: |
+        Change Dir: '/src/app/build/cmake/CMakeFiles/CMakeScratch/TryCompile-2azDIe'
+        
+        Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_2ddbb/fast
+        /usr/bin/gmake  -f CMakeFiles/cmTC_2ddbb.dir/build.make CMakeFiles/cmTC_2ddbb.dir/build
+        gmake[1]: Entering directory '/src/app/build/cmake/CMakeFiles/CMakeScratch/TryCompile-2azDIe'
+        Building CXX object CMakeFiles/cmTC_2ddbb.dir/CMakeCXXCompilerABI.cpp.obj
+        /usr/local/bin/bb10-c++   -O0 -g3    -v -MD -MT CMakeFiles/cmTC_2ddbb.dir/CMakeCXXCompilerABI.cpp.obj -MF CMakeFiles/cmTC_2ddbb.dir/CMakeCXXCompilerABI.cpp.obj.d -o CMakeFiles/cmTC_2ddbb.dir/CMakeCXXCompilerABI.cpp.obj -c /usr/share/cmake-3.31/Modules/CMakeCXXCompilerABI.cpp
+        Debian clang version 19.1.7 (3+b1)
+        Target: armv7-unknown-none-eabi
+        Thread model: posix
+        InstalledDir: /usr/lib/llvm-19/bin
+         (in-process)
+         "/usr/lib/llvm-19/bin/clang" -cc1 -triple armv7-unknown-none-eabi -emit-obj -disable-free -clear-ast-before-backend -disable-llvm-verifier -discard-value-names -main-file-name CMakeCXXCompilerABI.cpp -mrelocation-model pic -pic-level 2 -fhalf-no-semantic-interposition -mframe-pointer=all -fmath-errno -ffp-contract=on -fno-rounding-math -mconstructor-aliases -nostdsysteminc -target-cpu cortex-a9 -target-feature +soft-float-abi -target-feature -crc -target-feature -dotprod -target-feature +dsp -target-feature -mve -target-feature -mve.fp -target-feature -ras -target-feature -bf16 -target-feature -sb -target-feature -i8mm -target-feature -lob -target-feature -cdecp0 -target-feature -cdecp1 -target-feature -cdecp2 -target-feature -cdecp3 -target-feature -cdecp4 -target-feature -cdecp5 -target-feature -cdecp6 -target-feature -cdecp7 -target-feature -pacbti -target-feature -hwdiv-arm -target-feature -hwdiv -target-feature +vfp2 -target-feature +vfp2sp -target-feature -vfp3 -target-feature +vfp3d16 -target-feature +vfp3d16sp -target-feature -vfp3sp -target-feature -fp16 -target-feature -vfp4 -target-feature -vfp4d16 -target-feature -vfp4d16sp -target-feature -vfp4sp -target-feature -fp-armv8 -target-feature -fp-armv8d16 -target-feature -fp-armv8d16sp -target-feature -fp-armv8sp -target-feature -fullfp16 -target-feature +fp64 -target-feature -d32 -target-feature -neon -target-feature -fp16fml -target-feature -crypto -target-feature -sha2 -target-feature -aes -target-feature +strict-align -target-abi aapcs -mfloat-abi soft -Wunaligned-access -debug-info-kind=constructor -dwarf-version=5 -debugger-tuning=gdb -fdebug-compilation-dir=/src/app/build/cmake/CMakeFiles/CMakeScratch/TryCompile-2azDIe -v -fcoverage-compilation-dir=/src/app/build/cmake/CMakeFiles/CMakeScratch/TryCompile-2azDIe -nostdsysteminc -nobuiltininc -resource-dir /usr/lib/llvm-19/lib/clang/19 -dependency-file CMakeFiles/cmTC_2ddbb.dir/CMakeCXXCompilerABI.cpp.obj.d -MT CMakeFiles/cmTC_2ddbb.dir/CMakeCXXCompilerABI.cpp.obj -sys-header-deps -isystem /usr/lib/llvm-19/lib/clang/19/include -isystem /opt/bb10-target-override/usr/include -isystem /opt/bb10-sdk/target/qnx6/usr/include/cpp -isystem /opt/bb10-sdk/target/qnx6/usr/include/cpp/c -isystem /opt/bb10-sdk/target/qnx6/usr/include -isystem /opt/bb10-sdk/target/qnx6/usr/include/qt4 -isystem /opt/bb10-sdk/target/qnx6/usr/include/qt4/QtCore -isystem /opt/bb10-sdk/target/qnx6/usr/include/qt4/QtDeclarative -D __ARM__ -D __QNX__ -D __QNXNTO__ -D __unix__ -D __unix -D __LITTLEENDIAN__ -D _QNX_SOURCE -D QT_NO_EXCEPTIONS -O0 -Wno-pragma-pack -std=gnu++98 -fdeprecated-macro -ferror-limit 19 -stack-protector 1 -fno-rtti -fno-signed-char -fgnuc-version=4.2.1 -fskip-odr-check-in-gmf -faddrsig -D__GCC_HAVE_DWARF2_CFI_ASM=1 -o CMakeFiles/cmTC_2ddbb.dir/CMakeCXXCompilerABI.cpp.obj -x c++ /usr/share/cmake-3.31/Modules/CMakeCXXCompilerABI.cpp
+        clang -cc1 version 19.1.7 based upon LLVM 19.1.7 default target x86_64-pc-linux-gnu
+        #include "..." search starts here:
+        #include <...> search starts here:
+         /usr/lib/llvm-19/lib/clang/19/include
+         /opt/bb10-target-override/usr/include
+         /opt/bb10-sdk/target/qnx6/usr/include/cpp
+         /opt/bb10-sdk/target/qnx6/usr/include/cpp/c
+         /opt/bb10-sdk/target/qnx6/usr/include
+         /opt/bb10-sdk/target/qnx6/usr/include/qt4
+         /opt/bb10-sdk/target/qnx6/usr/include/qt4/QtCore
+         /opt/bb10-sdk/target/qnx6/usr/include/qt4/QtDeclarative
+        End of search list.
+        Linking CXX static library libcmTC_2ddbb.a
+        /usr/bin/cmake -P CMakeFiles/cmTC_2ddbb.dir/cmake_clean_target.cmake
+        /usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_2ddbb.dir/link.txt --verbose=1
+        /opt/bb10-toolchain/bin/arm-unknown-nto-qnx6.5.0eabi-ar qc libcmTC_2ddbb.a CMakeFiles/cmTC_2ddbb.dir/CMakeCXXCompilerABI.cpp.obj
+        /opt/bb10-toolchain/bin/arm-unknown-nto-qnx6.5.0eabi-ranlib libcmTC_2ddbb.a
+        gmake[1]: Leaving directory '/src/app/build/cmake/CMakeFiles/CMakeScratch/TryCompile-2azDIe'
+        
+      exitCode: 0
+  -
+    kind: "message-v1"
+    backtrace:
+      - "/usr/share/cmake-3.31/Modules/CMakeDetermineCompilerABI.cmake:182 (message)"
+      - "/usr/share/cmake-3.31/Modules/CMakeTestCXXCompiler.cmake:26 (CMAKE_DETERMINE_COMPILER_ABI)"
+      - "CMakeLists.txt:4 (project)"
+    message: |
+      Parsed CXX implicit include dir info: rv=done
+        found start of include info
+        found start of implicit include info
+          add: [/usr/lib/llvm-19/lib/clang/19/include]
+          add: [/opt/bb10-target-override/usr/include]
+          add: [/opt/bb10-sdk/target/qnx6/usr/include/cpp]
+          add: [/opt/bb10-sdk/target/qnx6/usr/include/cpp/c]
+          add: [/opt/bb10-sdk/target/qnx6/usr/include]
+          add: [/opt/bb10-sdk/target/qnx6/usr/include/qt4]
+          add: [/opt/bb10-sdk/target/qnx6/usr/include/qt4/QtCore]
+          add: [/opt/bb10-sdk/target/qnx6/usr/include/qt4/QtDeclarative]
+        end of search list found
+        collapse include dir [/usr/lib/llvm-19/lib/clang/19/include] ==> [/usr/lib/llvm-19/lib/clang/19/include]
+        collapse include dir [/opt/bb10-target-override/usr/include] ==> [/opt/bb10-target-override/usr/include]
+        collapse include dir [/opt/bb10-sdk/target/qnx6/usr/include/cpp] ==> [/opt/bb10-sdk/target/qnx6/usr/include/cpp]
+        collapse include dir [/opt/bb10-sdk/target/qnx6/usr/include/cpp/c] ==> [/opt/bb10-sdk/target/qnx6/usr/include/cpp/c]
+        collapse include dir [/opt/bb10-sdk/target/qnx6/usr/include] ==> [/opt/bb10-sdk/target/qnx6/usr/include]
+        collapse include dir [/opt/bb10-sdk/target/qnx6/usr/include/qt4] ==> [/opt/bb10-sdk/target/qnx6/usr/include/qt4]
+        collapse include dir [/opt/bb10-sdk/target/qnx6/usr/include/qt4/QtCore] ==> [/opt/bb10-sdk/target/qnx6/usr/include/qt4/QtCore]
+        collapse include dir [/opt/bb10-sdk/target/qnx6/usr/include/qt4/QtDeclarative] ==> [/opt/bb10-sdk/target/qnx6/usr/include/qt4/QtDeclarative]
+        implicit include dirs: [/usr/lib/llvm-19/lib/clang/19/include;/opt/bb10-target-override/usr/include;/opt/bb10-sdk/target/qnx6/usr/include/cpp;/opt/bb10-sdk/target/qnx6/usr/include/cpp/c;/opt/bb10-sdk/target/qnx6/usr/include;/opt/bb10-sdk/target/qnx6/usr/include/qt4;/opt/bb10-sdk/target/qnx6/usr/include/qt4/QtCore;/opt/bb10-sdk/target/qnx6/usr/include/qt4/QtDeclarative]
+      
+      
+  -
+    kind: "message-v1"
+    backtrace:
+      - "/usr/share/cmake-3.31/Modules/CMakeDetermineCompilerABI.cmake:218 (message)"
+      - "/usr/share/cmake-3.31/Modules/CMakeTestCXXCompiler.cmake:26 (CMAKE_DETERMINE_COMPILER_ABI)"
+      - "CMakeLists.txt:4 (project)"
+    message: |
+      Parsed CXX implicit link information:
+        link line regex: [^( *|.*[/\\])(ld[0-9]*(\\.[a-z]+)?|CMAKE_LINK_STARTFILE-NOTFOUND|([^/\\]+-)?ld|collect2)[^/\\]*( |$)]
+        linker tool regex: [^[ 	]*(->|")?[ 	]*(([^"]*[/\\])?(ld[0-9]*(\\.[a-z]+)?))("|,| |$)]
+        ignore line: [Change Dir: '/src/app/build/cmake/CMakeFiles/CMakeScratch/TryCompile-2azDIe']
+        ignore line: []
+        ignore line: [Run Build Command(s): /usr/bin/cmake -E env VERBOSE=1 /usr/bin/gmake -f Makefile cmTC_2ddbb/fast]
+        ignore line: [/usr/bin/gmake  -f CMakeFiles/cmTC_2ddbb.dir/build.make CMakeFiles/cmTC_2ddbb.dir/build]
+        ignore line: [gmake[1]: Entering directory '/src/app/build/cmake/CMakeFiles/CMakeScratch/TryCompile-2azDIe']
+        ignore line: [Building CXX object CMakeFiles/cmTC_2ddbb.dir/CMakeCXXCompilerABI.cpp.obj]
+        ignore line: [/usr/local/bin/bb10-c++   -O0 -g3    -v -MD -MT CMakeFiles/cmTC_2ddbb.dir/CMakeCXXCompilerABI.cpp.obj -MF CMakeFiles/cmTC_2ddbb.dir/CMakeCXXCompilerABI.cpp.obj.d -o CMakeFiles/cmTC_2ddbb.dir/CMakeCXXCompilerABI.cpp.obj -c /usr/share/cmake-3.31/Modules/CMakeCXXCompilerABI.cpp]
+        ignore line: [Debian clang version 19.1.7 (3+b1)]
+        ignore line: [Target: armv7-unknown-none-eabi]
+        ignore line: [Thread model: posix]
+        ignore line: [InstalledDir: /usr/lib/llvm-19/bin]
+        ignore line: [ (in-process)]
+        ignore line: [ "/usr/lib/llvm-19/bin/clang" -cc1 -triple armv7-unknown-none-eabi -emit-obj -disable-free -clear-ast-before-backend -disable-llvm-verifier -discard-value-names -main-file-name CMakeCXXCompilerABI.cpp -mrelocation-model pic -pic-level 2 -fhalf-no-semantic-interposition -mframe-pointer=all -fmath-errno -ffp-contract=on -fno-rounding-math -mconstructor-aliases -nostdsysteminc -target-cpu cortex-a9 -target-feature +soft-float-abi -target-feature -crc -target-feature -dotprod -target-feature +dsp -target-feature -mve -target-feature -mve.fp -target-feature -ras -target-feature -bf16 -target-feature -sb -target-feature -i8mm -target-feature -lob -target-feature -cdecp0 -target-feature -cdecp1 -target-feature -cdecp2 -target-feature -cdecp3 -target-feature -cdecp4 -target-feature -cdecp5 -target-feature -cdecp6 -target-feature -cdecp7 -target-feature -pacbti -target-feature -hwdiv-arm -target-feature -hwdiv -target-feature +vfp2 -target-feature +vfp2sp -target-feature -vfp3 -target-feature +vfp3d16 -target-feature +vfp3d16sp -target-feature -vfp3sp -target-feature -fp16 -target-feature -vfp4 -target-feature -vfp4d16 -target-feature -vfp4d16sp -target-feature -vfp4sp -target-feature -fp-armv8 -target-feature -fp-armv8d16 -target-feature -fp-armv8d16sp -target-feature -fp-armv8sp -target-feature -fullfp16 -target-feature +fp64 -target-feature -d32 -target-feature -neon -target-feature -fp16fml -target-feature -crypto -target-feature -sha2 -target-feature -aes -target-feature +strict-align -target-abi aapcs -mfloat-abi soft -Wunaligned-access -debug-info-kind=constructor -dwarf-version=5 -debugger-tuning=gdb -fdebug-compilation-dir=/src/app/build/cmake/CMakeFiles/CMakeScratch/TryCompile-2azDIe -v -fcoverage-compilation-dir=/src/app/build/cmake/CMakeFiles/CMakeScratch/TryCompile-2azDIe -nostdsysteminc -nobuiltininc -resource-dir /usr/lib/llvm-19/lib/clang/19 -dependency-file CMakeFiles/cmTC_2ddbb.dir/CMakeCXXCompilerABI.cpp.obj.d -MT CMakeFiles/cmTC_2ddbb.dir/CMakeCXXCompilerABI.cpp.obj -sys-header-deps -isystem /usr/lib/llvm-19/lib/clang/19/include -isystem /opt/bb10-target-override/usr/include -isystem /opt/bb10-sdk/target/qnx6/usr/include/cpp -isystem /opt/bb10-sdk/target/qnx6/usr/include/cpp/c -isystem /opt/bb10-sdk/target/qnx6/usr/include -isystem /opt/bb10-sdk/target/qnx6/usr/include/qt4 -isystem /opt/bb10-sdk/target/qnx6/usr/include/qt4/QtCore -isystem /opt/bb10-sdk/target/qnx6/usr/include/qt4/QtDeclarative -D __ARM__ -D __QNX__ -D __QNXNTO__ -D __unix__ -D __unix -D __LITTLEENDIAN__ -D _QNX_SOURCE -D QT_NO_EXCEPTIONS -O0 -Wno-pragma-pack -std=gnu++98 -fdeprecated-macro -ferror-limit 19 -stack-protector 1 -fno-rtti -fno-signed-char -fgnuc-version=4.2.1 -fskip-odr-check-in-gmf -faddrsig -D__GCC_HAVE_DWARF2_CFI_ASM=1 -o CMakeFiles/cmTC_2ddbb.dir/CMakeCXXCompilerABI.cpp.obj -x c++ /usr/share/cmake-3.31/Modules/CMakeCXXCompilerABI.cpp]
+        ignore line: [clang -cc1 version 19.1.7 based upon LLVM 19.1.7 default target x86_64-pc-linux-gnu]
+        ignore line: [#include "..." search starts here:]
+        ignore line: [#include <...> search starts here:]
+        ignore line: [ /usr/lib/llvm-19/lib/clang/19/include]
+        ignore line: [ /opt/bb10-target-override/usr/include]
+        ignore line: [ /opt/bb10-sdk/target/qnx6/usr/include/cpp]
+        ignore line: [ /opt/bb10-sdk/target/qnx6/usr/include/cpp/c]
+        ignore line: [ /opt/bb10-sdk/target/qnx6/usr/include]
+        ignore line: [ /opt/bb10-sdk/target/qnx6/usr/include/qt4]
+        ignore line: [ /opt/bb10-sdk/target/qnx6/usr/include/qt4/QtCore]
+        ignore line: [ /opt/bb10-sdk/target/qnx6/usr/include/qt4/QtDeclarative]
+        ignore line: [End of search list.]
+        ignore line: [Linking CXX static library libcmTC_2ddbb.a]
+        ignore line: [/usr/bin/cmake -P CMakeFiles/cmTC_2ddbb.dir/cmake_clean_target.cmake]
+        ignore line: [/usr/bin/cmake -E cmake_link_script CMakeFiles/cmTC_2ddbb.dir/link.txt --verbose=1]
+        ignore line: [/opt/bb10-toolchain/bin/arm-unknown-nto-qnx6.5.0eabi-ar qc libcmTC_2ddbb.a CMakeFiles/cmTC_2ddbb.dir/CMakeCXXCompilerABI.cpp.obj]
+        ignore line: [/opt/bb10-toolchain/bin/arm-unknown-nto-qnx6.5.0eabi-ranlib libcmTC_2ddbb.a]
+        ignore line: [gmake[1]: Leaving directory '/src/app/build/cmake/CMakeFiles/CMakeScratch/TryCompile-2azDIe']
+        ignore line: []
+        ignore line: []
+        implicit libs: []
+        implicit objs: []
+        implicit dirs: []
+        implicit fwks: []
+      
+      
+...

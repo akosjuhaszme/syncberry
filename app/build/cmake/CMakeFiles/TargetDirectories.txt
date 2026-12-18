@@ -1,0 +1,3 @@
+/src/app/build/cmake/CMakeFiles/syncberry.dir
+/src/app/build/cmake/CMakeFiles/edit_cache.dir
+/src/app/build/cmake/CMakeFiles/rebuild_cache.dir
