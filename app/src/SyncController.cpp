@@ -5,7 +5,10 @@
 #include <QtNetwork/QNetworkAccessManager>
 #include <QtNetwork/QNetworkReply>
 #include <QtNetwork/QNetworkRequest>
+#include <QtNetwork/QSslCertificate>
 #include <QtNetwork/QSslError>
+#include <QtNetwork/QSslSocket>
+#include <QFile>
 #include <QUrl>
 #include <bb/data/JsonDataAccess>
 #include <bb/system/Clipboard>
@@ -23,6 +26,16 @@ SyncController::SyncController(QObject *parent)
       m_written(0),
       m_errors(0)
 {
+    // BB10 10.3.3's CA store is from ~2017 and lacks newer roots (ISRG Root X1,
+    // DigiCert G2/G3, ...). Add Mozilla's current root list from the .bar assets.
+    const QList<QSslCertificate> roots =
+        QSslCertificate::fromPath(QString::fromLatin1("app/native/assets/cacert.pem"), QSsl::Pem);
+    if (!roots.isEmpty())
+        QSslSocket::addDefaultCaCertificates(roots);
+    append(QString::fromUtf8("Tanúsítványok: %1 beépített gyökér betöltve.").arg(roots.size()));
+    connect(m_net, SIGNAL(sslErrors(QNetworkReply*, const QList<QSslError>&)),
+            this, SLOT(onSslErrors(QNetworkReply*, const QList<QSslError>&)));
+
     append(hasToken() ? "Token beállítva. Nyomd meg a Szinkron gombot."
                       : "Add meg a TickTick API tokent (TickTick web: Beállítások > Fiók > API Token).");
 
@@ -82,6 +95,23 @@ void SyncController::copyLog()
     append("Napló a vágólapon.");
 }
 
+void SyncController::onSslErrors(QNetworkReply *reply, const QList<QSslError> &errors)
+{
+    // Do not ignore: only log, so a failed handshake can be diagnosed from the phone.
+    Q_UNUSED(reply);
+    for (int i = 0; i < errors.size(); ++i) {
+        const QSslError &e = errors.at(i);
+        QString line = QString::fromUtf8("SSL hiba: ") + e.errorString();
+        if (!e.certificate().isNull())
+            line += QString::fromUtf8(" | tanúsítvány: ")
+                    + e.certificate().subjectInfo(QSslCertificate::CommonName)
+                    + QString::fromUtf8(" | kiadó: ")
+                    + e.certificate().issuerInfo(QSslCertificate::CommonName)
+                    + " / " + e.certificate().issuerInfo(QSslCertificate::Organization);
+        append(line);
+    }
+}
+
 QNetworkReply *SyncController::get(const QString &path)
 {
     QNetworkRequest req(QUrl(QString::fromLatin1(kApiBase) + path));
@@ -99,6 +129,8 @@ bool SyncController::checkReply(QNetworkReply *reply, QByteArray *body)
         append(QString("HTTP %1, hiba: %2 %3").arg(status).arg(int(reply->error())).arg(reply->errorString()));
         if (!body->isEmpty())
             append("Válasz: " + QString::fromUtf8(body->left(300)));
+        if (reply->error() == QNetworkReply::SslHandshakeFailedError)
+            append(QString::fromUtf8("Ha fent nincs \"SSL hiba\" sor, a szerver a telefon TLS verzióját/titkosítását utasítja el."));
         if (status == 401)
             append("A token érvénytelen vagy lejárt: adj meg újat.");
         return false;

@@ -6,6 +6,7 @@
 #include "TickTickParse.h"
 
 #include <QList>
+#include <QtNetwork/QSslError>
 #include <QObject>
 #include <QSet>
 #include <QTimer>
@@ -45,6 +46,7 @@ private slots:
     void onProjectsReply();
     void onProjectDataReply();
     void onAutoSync();
+    void onSslErrors(QNetworkReply *reply, const QList<QSslError> &errors);
 
 private:
     QNetworkReply *get(const QString &path);

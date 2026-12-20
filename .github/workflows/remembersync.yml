@@ -1,5 +1,7 @@
 name: remembersync-bar
 on:
+  pull_request:
+    paths: ['app/**', '.github/workflows/remembersync.yml']
   push:
     branches: [main]
     paths: ['app/**', '.github/workflows/remembersync.yml']
