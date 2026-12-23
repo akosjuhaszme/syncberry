@@ -258,6 +258,7 @@ void SyncController::onProjectDataReply()
             ++m_errors;
         m_seenTasks.insert(t.id);
     }
+    const int cleaned = m_store.cleanLeftovers(tasks, m_current, folder, &log);
     m_fetchedProjects.insert(projectId);
     m_written += ok;
     if (!log.isEmpty())
@@ -267,6 +268,8 @@ void SyncController::onProjectDataReply()
         line += QString(", ebből %1 jegyzet").arg(noteCount);
     if (moved)
         line += QString(", áthelyezve: %1").arg(moved);
+    if (cleaned)
+        line += QString(", törölt régi példány: %1").arg(cleaned);
     append(line);
     fetchNextProject();
 }
