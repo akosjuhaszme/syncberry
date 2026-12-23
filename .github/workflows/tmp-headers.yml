@@ -1,0 +1,18 @@
+name: tmp-headers
+on:
+  push:
+    branches: ['claude/project-thread-butj2i']
+permissions:
+  contents: read
+jobs:
+  dump:
+    runs-on: ubuntu-24.04
+    container: ghcr.io/xiazy/blackberry10-toolchain@sha256:60ce49510a37ed92368cca010bbaabf97b12d209b9fab179e8491b266bb2578f
+    steps:
+      - name: Show notebook API
+        run: |
+          d=$(find / -type d -path '*bb/pim/notebook' 2>/dev/null | head -1); echo "DIR $d"; ls "$d"
+          grep -rnil tag "$d" || echo "NO TAG IN HEADERS"
+          for f in NotebookEntry NotebookEntryFilter NotebookEntryDescription NotebookService Notebook; do echo "=== $f"; grep -vE '^\s*(\*|/\*|//)' "$d/$f.hpp" | grep -v '^\s*$'; done
+          grep -n -iE 'move|parent|status|NotActionable' "$d"/*.hpp | head -80
+          l=$(find / -name 'libbbpim.so*' 2>/dev/null | head -1); echo "LIB $l"; strings "$l" | grep -iE 'notebook.*tag|tag.*notebook' | head -40
