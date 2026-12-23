@@ -12,7 +12,11 @@ jobs:
       - name: Show notebook API
         run: |
           d=$(find / -type d -path '*bb/pim/notebook' 2>/dev/null | head -1); echo "DIR $d"; ls "$d"
-          grep -rnil tag "$d" || echo "NO TAG IN HEADERS"
-          for f in NotebookEntry NotebookEntryFilter NotebookEntryDescription NotebookService Notebook; do echo "=== $f"; grep -vE '^\s*(\*|/\*|//)' "$d/$f.hpp" | grep -v '^\s*$'; done
-          grep -n -iE 'move|parent|status|NotActionable' "$d"/*.hpp | head -80
-          l=$(find / -name 'libbbpim.so*' 2>/dev/null | head -1); echo "LIB $l"; strings "$l" | grep -iE 'notebook.*tag|tag.*notebook' | head -40
+          grep -rn -i -B8 -A8 tag "$d/NotebookEntryConstraint.hpp" "$d/NotebookEntryDescription.hpp"
+          grep -v '^ *$' "$d/NotebookDomain.hpp"
+          sed -n '/defaultNotebook/,/notebooks/p;/updateNotebookEntry/,+3p' "$d/NotebookService.hpp"
+          grep -n -B45 'Type updateNotebookEntry' "$d/NotebookService.hpp"
+          grep -n -B40 'Type addNotebook(' "$d/NotebookService.hpp"
+          grep -n -B22 'defaultNotesNotebook\|defaultTasksNotebook' "$d/NotebookService.hpp"
+          grep -rln -i 'tag' /opt/bb10-sdk/target/qnx6/usr/include/bb/pim | head -20
+          l=$(find /opt/bb10-sdk -name 'libbbpim*.so*' | head -1); echo "LIB $l"; [ -n "$l" ] && grep -aoiE '[ -~]*tag[ -~]*' "$l" | sort -u | head -60
