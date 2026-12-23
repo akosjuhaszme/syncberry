@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Minimal blocking HTTPS GET over a bundled Mbed TLS (TLS 1.2 + 1.3).
+// Minimal blocking HTTPS client over a bundled Mbed TLS (TLS 1.2 + 1.3).
 // BB10's system OpenSSL/Qt 4 stack cannot handshake with many current servers,
 // so apps call this instead of QNetworkAccessManager. Plain C++, no Qt, no exceptions.
 #ifndef TLSHTTP_H
@@ -22,6 +22,10 @@ bool tlsHttpGlobalInit();
 // One request at a time (Mbed TLS is built without threading support).
 // headers: full lines without CRLF, e.g. "Authorization: Bearer x".
 // host: "example.com" or "example.com:8443".
+// A non-empty body is sent as application/json.
+TlsHttpResult tlsHttpRequest(const std::string &method, const std::string &host, const std::string &path,
+                             const std::vector<std::string> &headers, const std::string &body,
+                             const std::string &caFile, int timeoutMs);
 TlsHttpResult tlsHttpGet(const std::string &host, const std::string &path,
                          const std::vector<std::string> &headers,
                          const std::string &caFile, int timeoutMs);

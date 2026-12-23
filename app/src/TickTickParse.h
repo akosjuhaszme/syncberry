@@ -24,7 +24,12 @@ struct TtTask {
     bool completed;
     QString kind;      // "TEXT", "NOTE" or "CHECKLIST"; empty if the API left it out
     bool isNote;       // kind == "NOTE"; notes can also live in ordinary task lists
-    QStringList tags;
+    QStringList tags;  // as shown on the phone (spaces become '_')
+    // For writing back:
+    QStringList rawTags; // as TickTick stores them, same order as tags
+    bool textEditable; // the text is exactly one TickTick field, so it can be sent back
+    bool repeating;
+    TtTask() : completed(false), isNote(false), textEditable(false), repeating(false) {}
 };
 
 // TickTick dates look like "2019-11-13T03:00:00+0000". Returns local time, invalid on error.
@@ -32,5 +37,16 @@ QDateTime ttParseDate(const QString &s);
 QList<TtProject> ttParseProjects(const QVariant &json);
 // The body of GET /project/{id}/data: {"project":{...},"tasks":[...]}.
 QList<TtTask> ttParseProjectData(const QVariant &json);
+// One task object, e.g. the body of GET /project/{id}/task/{id}.
+TtTask ttParseTask(const QVariantMap &m);
+// Fingerprint of everything SyncBerry shows from a task: differs when TickTick changed.
+QString ttFingerprint(const TtTask &task);
+// UTC, in the format TickTick uses.
+QString ttFormatDate(const QDateTime &dt);
+// Compact JSON. Whole numbers are always written without a fraction or exponent.
+QByteArray ttToJson(const QVariant &v);
+// Splits "text\n\n#tag1 #tag2" into text and tags (without '#'). Only a last
+// line made up entirely of #words counts as tags.
+void ttSplitTags(const QString &text, QString *body, QStringList *tags);
 
 #endif

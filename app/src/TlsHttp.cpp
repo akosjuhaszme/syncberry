@@ -112,6 +112,13 @@ TlsHttpResult tlsHttpGet(const std::string &host, const std::string &path,
                          const std::vector<std::string> &headers,
                          const std::string &caFile, int timeoutMs)
 {
+    return tlsHttpRequest("GET", host, path, headers, std::string(), caFile, timeoutMs);
+}
+
+TlsHttpResult tlsHttpRequest(const std::string &method, const std::string &host, const std::string &path,
+                             const std::vector<std::string> &headers, const std::string &body,
+                             const std::string &caFile, int timeoutMs)
+{
     TlsHttpResult r;
     mbedtls_net_context net;
     mbedtls_ssl_context ssl;
@@ -169,10 +176,18 @@ TlsHttpResult tlsHttpGet(const std::string &host, const std::string &path,
         }
         r.tlsInfo = std::string(mbedtls_ssl_get_version(&ssl)) + " " + mbedtls_ssl_get_ciphersuite(&ssl);
 
-        std::string req = "GET " + path + " HTTP/1.1\r\nHost: " + host + "\r\n";
+        std::string req = method + " " + path + " HTTP/1.1\r\nHost: " + host + "\r\n";
         for (size_t i = 0; i < headers.size(); ++i)
             req += headers[i] + "\r\n";
+        if (method != "GET") {
+            char len[32];
+            snprintf(len, sizeof len, "%lu", (unsigned long)body.size());
+            if (!body.empty())
+                req += "Content-Type: application/json\r\n";
+            req += std::string("Content-Length: ") + len + "\r\n";
+        }
         req += "Connection: close\r\n\r\n";
+        req += body;
         size_t sent = 0;
         while (sent < req.size()) {
             ret = mbedtls_ssl_write(&ssl, (const unsigned char *)req.data() + sent, req.size() - sent);
