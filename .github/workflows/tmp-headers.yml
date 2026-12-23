@@ -15,10 +15,10 @@ jobs:
           B=/opt/bb10-toolchain/bin/arm-unknown-nto-qnx6.5.0eabi
           ls -laL $L
           $B-nm $L > /tmp/all; wc -l /tmp/all
-          echo "##TAGSYMS"; grep -E '10tagservice|3bb3tag|N2bb3tag|NK2bb3tag' /tmp/all | awk '{print $1,$2,$3}' | c++filt | sort -k3 -u | cut -c1-220
-          echo "##STR"; grep -aoE '[ -~]{4,}' $L > /tmp/str; wc -l /tmp/str
-          grep -n -iE 'tag' /tmp/str | grep -v '_Z' | head -60
-          echo "##PATHS"; grep -iE '^/|pps|sqlite|\.db|select |insert |notebook.*(srv|service|ipc)' /tmp/str | grep -v '_Z\|/var/build' | sort -u | head -120
-          echo "##NBTAG"; grep -iE 'notebook' /tmp/all | c++filt | grep -iE 'tag|serializ|json|toMap|fromMap|Private::' | awk '{$1="";print}' | sort -u | cut -c1-200 | head -150
-          echo "##STRNB"; grep -v '_Z' /tmp/str | grep -iE 'notebook|remember|entry' | grep -v '^N2\|build' | sort -u | head -150
-          echo "##VT"; $B-objdump -h $L | head -60
+          echo "##PCA"; grep -E '13pimcoreaccess' /tmp/all | awk '{print $1,$2,$3}' | c++filt | sort -k3 -u | cut -c1-260 | head -150
+          grep -aoE '[ -~]{3,}' $L > /tmp/str
+          echo "##TAGCTX"; sed -n '/^N2bb10tagservice14TagServiceImplE/,/^N2bb10tagservice20TagUpdateImplPrivateE/p' /tmp/str
+          echo "##PATHS"; grep -E '^/(focal|tag|link|note)|^/pps|/dev/|\.sock|localhost|127\.0' /tmp/str | sort -u | head -60
+          echo "##SER"; grep -n -A70 -m1 'NotebookSerializer' /tmp/str | grep -v _Z | head -90
+          grep -n -iE '^(focalPoint|completed|not_completed|unsupported_op|cachedData|cached_data|dataId|notebookType|title|description|status)' /tmp/str | head -40
+          echo "##DISGET"; $B-objdump -d -C --start-address=0x131954 --stop-address=0x131ea8 $L | grep -E 'bl|ldr.*pc' | grep 'bl' | cut -c1-200 | head -90
