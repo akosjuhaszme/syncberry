@@ -5,6 +5,7 @@
 #include <QDateTime>
 #include <QList>
 #include <QString>
+#include <QStringList>
 #include <QVariant>
 
 struct TtProject {
@@ -21,7 +22,9 @@ struct TtTask {
     QString text;      // content/desc + checklist items, plain text
     QDateTime due;     // invalid if none
     bool completed;
-    bool isNote;       // kind == "NOTE"
+    QString kind;      // "TEXT", "NOTE" or "CHECKLIST"; empty if the API left it out
+    bool isNote;       // kind == "NOTE"; notes can also live in ordinary task lists
+    QStringList tags;
 };
 
 // TickTick dates look like "2019-11-13T03:00:00+0000". Returns local time, invalid on error.

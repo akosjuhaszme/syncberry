@@ -11,7 +11,8 @@
 
 // Writes TickTick data into the native Remember database (one-way, SyncBerry v0.1).
 // Remember decides note vs task by the folder: task lists get their own
-// folders, NOTE lists go into the built-in "Unfiled Entries - Notes" folder.
+// folders; notes (NOTE lists and single notes in task lists) go into the
+// built-in "Unfiled Entries - Notes" folder.
 class RememberStore
 {
 public:
@@ -19,9 +20,13 @@ public:
 
     // Returns the folder for a TickTick list (created on first use), invalid id on error.
     bb::pim::notebook::NotebookId folderFor(const TtProject &project, QString *log);
-    // Creates or updates the Remember entry of a TickTick task. Returns false on error.
+    // The built-in notes folder, invalid id if there is none.
+    bb::pim::notebook::NotebookId notesFolderId() const;
+    // Creates or updates the Remember entry of a TickTick task or note in the
+    // given folder, moving it there if an earlier sync put it elsewhere (*moved
+    // is then incremented). Returns false on error.
     bool upsert(const TtTask &task, const TtProject &project,
-                const bb::pim::notebook::NotebookId &folder, QString *log);
+                const bb::pim::notebook::NotebookId &folder, int *moved, QString *log);
     // Tasks of the given lists that are no longer returned by TickTick
     // (completed or deleted there) are marked completed in Remember.
     int completeMissing(const QSet<QString> &fetchedProjects, const QSet<QString> &seenTasks);
@@ -31,6 +36,8 @@ public:
 
 private:
     bb::pim::notebook::Notebook notesFolder() const;
+    bool isPlaced(const bb::pim::notebook::NotebookEntryId &id,
+                  const bb::pim::notebook::NotebookId &folder, bool isNote) const;
     bb::pim::notebook::NotebookService *m_service;
     QSettings m_settings;
 };
