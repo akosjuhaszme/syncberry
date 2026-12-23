@@ -62,6 +62,16 @@ public:
     int completeMissing(const QSet<QString> &fetchedProjects, const QSet<QString> &seenTasks);
     // What TickTick accepted in the write test, see ttWriteSelfTest().
     void setWritable(const QStringList &works) { m_writable = works; }
+    // Adds the tasks written into the given list's Remember folder on the phone.
+    // Call only once every list was synced: until then an entry the user moved
+    // from another list would look new.
+    void collectNew(const QString &projectId, const bb::pim::notebook::NotebookId &folder,
+                    PhoneChanges *changes) const;
+    // Call right before sending. If the reply gets lost, the next sync links the
+    // new TickTick task to the entry instead of creating either of them again.
+    void aboutToCreate(const TtChange &change);
+    void created(const TtChange &change, const QString &taskId, const QString &fingerprint);
+    void createRejected(const TtChange &change);
     // Call after the change (or its edit part) reached TickTick.
     void editSent(const TtChange &change, const QString &fingerprint);
     void completionSent(const QString &taskId);
@@ -79,7 +89,8 @@ private:
     bool isPlaced(const bb::pim::notebook::NotebookEntryId &id,
                   const bb::pim::notebook::NotebookId &folder, bool isNote) const;
     bool removeEntry(const bb::pim::notebook::NotebookEntryId &id, QString *log);
-    QSet<QString> mappedEntryIds();
+    QSet<QString> mappedEntryIds() const;
+    QString entryBeingCreated(const TtTask &task) const;
     QVariantMap base(const QString &taskId) const;
     void saveBase(const QString &taskId, const EntryData &phone, const QString &fingerprint);
     bb::pim::notebook::NotebookEntry findMoved(const QVariantMap &base);

@@ -79,6 +79,7 @@ TtTask ttParseTask(const QVariantMap &m)
     t.completed = m.value("status").toInt() == 2;
     t.kind = m.value("kind").toString().toUpper();
     t.isNote = t.kind == QLatin1String("NOTE");
+    t.timeZone = m.value("timeZone").toString();
     t.hasItems = !items.isEmpty();
     t.textEditable = items.isEmpty() && desc.isEmpty() && t.kind != QLatin1String("CHECKLIST");
     t.repeating = !m.value("repeatFlag").toString().isEmpty();

@@ -10,10 +10,13 @@
 using namespace bb::pim::notebook;
 
 static const char *kFolderPrefix = "TickTick: ";
+static const char *kCopySuffix = " (telefonos változat)";
 
 RememberStore::RememberStore(NotebookService *service)
     : m_service(service)
 {
+    if (!m_settings.contains("newSince"))
+        m_settings.setValue("newSince", QDateTime::currentDateTime());
 }
 
 // Never look the folder up by name: a synced list called "... Notes" would match too.
@@ -103,14 +106,14 @@ bool RememberStore::removeEntry(const NotebookEntryId &id, QString *log)
     return false;
 }
 
-QSet<QString> RememberStore::mappedEntryIds()
+QSet<QString> RememberStore::mappedEntryIds() const
 {
     QSet<QString> ids;
-    m_settings.beginGroup("entry");
-    const QStringList keys = m_settings.childKeys();
+    QSettings s;
+    s.beginGroup("entry");
+    const QStringList keys = s.childKeys();
     for (int i = 0; i < keys.size(); ++i)
-        ids.insert(m_settings.value(keys.at(i)).toString().section('|', 0, 0));
-    m_settings.endGroup();
+        ids.insert(s.value(keys.at(i)).toString().section('|', 0, 0));
     return ids;
 }
 
@@ -296,7 +299,7 @@ QStringList RememberStore::collectEdit(const EntryData &phone, const EntryData &
 bool RememberStore::saveCopy(const EntryData &phone, bool isNote, const NotebookId &folder, QString *log)
 {
     EntryData copy = phone;
-    copy.title += QString::fromUtf8(" (telefonos változat)");
+    copy.title += QString::fromUtf8(kCopySuffix);
     NotebookEntry entry;
     fillEntry(&entry, copy, isNote);
     const NotebookServiceResult::Type r = m_service->addNotebookEntry(&entry, folder);
@@ -313,6 +316,15 @@ bool RememberStore::upsert(const TtTask &task, const TtProject &project,
 {
     const bool isNote = project.isNote || task.isNote;
     const QString key = "entry/" + task.id;
+    if (!m_settings.contains(key)) {
+        const QString entryId = entryBeingCreated(task);
+        if (!entryId.isEmpty()) {
+            m_settings.setValue(key, entryId + "|" + project.id);
+            m_settings.remove("creating/" + entryId);
+        }
+    }
+    if (!task.timeZone.isEmpty())
+        m_settings.setValue("timeZone", task.timeZone);
     const QStringList stored = m_settings.value(key).toString().split('|');
 
     if (m_settings.contains("hidden/" + task.id))
@@ -534,6 +546,83 @@ int RememberStore::completeMissing(const QSet<QString> &fetchedProjects, const Q
         completionSent(keys.at(i));
     }
     return count;
+}
+
+void RememberStore::collectNew(const QString &projectId, const NotebookId &folder, PhoneChanges *changes) const
+{
+    const QSet<QString> mapped = mappedEntryIds();
+    QSettings s;
+    QSet<QString> stale; // old copies cleanLeftovers() could not delete yet
+    s.beginGroup("stale");
+    const QStringList keys = s.childKeys();
+    for (int i = 0; i < keys.size(); ++i)
+        stale.insert(s.value(keys.at(i)).toString());
+    s.endGroup();
+
+    NotebookEntryFilter f;
+    f.setParentNotebookId(folder);
+    const QList<NotebookEntry> entries = m_service->notebookEntries(f);
+    for (int i = 0; i < entries.size(); ++i) {
+        const QString id = entries.at(i).id().toString();
+        if (mapped.contains(id) || stale.contains(id))
+            continue;
+        const NotebookEntry e = m_service->notebookEntry(entries.at(i).id());
+        const EntryData phone = dataOf(e);
+        const QString title = phone.title.simplified();
+        if (!e.isValid() || e.status() != NotebookEntryStatus::NotCompleted || title.isEmpty()
+                || title.endsWith(QString::fromUtf8(kCopySuffix)))
+            continue;
+        TtChange c;
+        c.entryId = id;
+        c.projectId = projectId;
+        c.older = e.creationDateTime() < s.value("newSince").toDateTime();
+        c.timeZone = s.value("timeZone").toString();
+        c.label = c.title = title;
+        ttSplitTags(cleaned(phone.text), &c.text, &c.tags);
+        c.due = phone.due;
+        c.phoneTitle = phone.title;
+        c.phoneText = phone.text;
+        c.phoneDue = phone.due;
+        changes->toSend << c;
+    }
+}
+
+void RememberStore::aboutToCreate(const TtChange &c)
+{
+    QStringList v;
+    v << c.projectId << c.title;
+    m_settings.setValue("creating/" + c.entryId, v);
+    m_settings.sync();
+}
+
+QString RememberStore::entryBeingCreated(const TtTask &task) const
+{
+    QSettings s;
+    s.beginGroup("creating");
+    const QStringList ids = s.childKeys();
+    for (int i = 0; i < ids.size(); ++i) {
+        const QStringList v = s.value(ids.at(i)).toStringList();
+        if (v.size() == 2 && v.at(0) == task.projectId && v.at(1) == task.title.simplified()
+                && m_service->notebookEntry(NotebookEntryId(ids.at(i))).isValid())
+            return ids.at(i);
+    }
+    return QString();
+}
+
+void RememberStore::created(const TtChange &c, const QString &taskId, const QString &fingerprint)
+{
+    EntryData d;
+    d.title = c.phoneTitle;
+    d.text = c.phoneText;
+    d.due = c.phoneDue;
+    m_settings.setValue("entry/" + taskId, c.entryId + "|" + c.projectId);
+    saveBase(taskId, d, fingerprint);
+    m_settings.remove("creating/" + c.entryId);
+}
+
+void RememberStore::createRejected(const TtChange &c)
+{
+    m_settings.remove("creating/" + c.entryId);
 }
 
 void RememberStore::editSent(const TtChange &c, const QString &fingerprint)

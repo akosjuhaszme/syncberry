@@ -116,8 +116,8 @@ static void applyDue(QVariantMap *raw, const QDateTime &due)
         raw->insert("startDate", ttFormatDate(due));
     raw->insert("dueDate", ttFormatDate(due));
     // An all-day task stays all-day while only its day changes.
-    if (!oldDue.isValid())
-        raw->insert("isAllDay", due.time() == QTime(0, 0));
+    if (!oldDue.isValid()) // without a time zone TickTick could take midnight for another day
+        raw->insert("isAllDay", due.time() == QTime(0, 0) && !raw->value("timeZone").toString().isEmpty());
     else if (raw->value("isAllDay").toBool() && due.time() != oldDue.time())
         raw->insert("isAllDay", false);
 }
@@ -177,8 +177,47 @@ static void editTask(TtTransport *http, const TtChange &c, const QVariantMap &ra
         r->edited = true;
 }
 
+static TtWriteResult createTask(TtTransport *http, const TtChange &c)
+{
+    TtWriteResult r;
+    QVariantMap wanted;
+    wanted.insert("title", c.title);
+    wanted.insert("projectId", c.projectId);
+    if (!c.text.isEmpty())
+        wanted.insert("content", c.text);
+    if (!c.tags.isEmpty())
+        wanted.insert("tags", toList(c.tags));
+    if (c.due.isValid()) {
+        if (!c.timeZone.isEmpty())
+            wanted.insert("timeZone", c.timeZone);
+        applyDue(&wanted, c.due);
+    }
+    QByteArray body;
+    QString error;
+    const int status = http->request("POST", "/task", ttToJson(wanted), &body, &error);
+    const QVariantMap created = ok(status) ? parseMap(body) : QVariantMap();
+    r.createdId = created.value("id").toString();
+    if (r.createdId.isEmpty()) {
+        r.rejected = status >= 400 && status < 500;
+        r.message = httpError("nem jött létre", status, error);
+        return r;
+    }
+    QVariantMap after;
+    QString ignored;
+    if (!getTask(http, c.projectId, r.createdId, &after, &ignored))
+        after = created;
+    r.fingerprint = ttFingerprint(ttParseTask(after));
+    const QStringList diff = differences(wanted, after);
+    if (!diff.isEmpty())
+        r.message = QString::fromUtf8("létrejött, de a TickTick nem vette át: ") + diff.join(", ");
+    return r;
+}
+
 TtWriteResult ttWriteChange(TtTransport *http, const TtChange &c)
 {
+    if (c.isNew())
+        return createTask(http, c);
+
     TtWriteResult r;
     QVariantMap raw;
     if (!getTask(http, c.projectId, c.taskId, &raw, &r.message))
@@ -226,7 +265,8 @@ struct TestTask {
     QString id, projectId, fingerprint;
 };
 
-static bool createTestTask(TtTransport *http, QVariantMap raw, TestTask *t, QStringList *log)
+// *complete is set if TickTick took over every field.
+static bool createTestTask(TtTransport *http, QVariantMap raw, TestTask *t, bool *complete, QStringList *log)
 {
     raw.insert("title", QString::fromUtf8("SyncBerry próba (törölhető)"));
     raw.insert("priority", 3);
@@ -243,7 +283,8 @@ static bool createTestTask(TtTransport *http, QVariantMap raw, TestTask *t, QStr
     if (getTask(http, t->projectId, t->id, &now, &message)) {
         t->fingerprint = ttFingerprint(ttParseTask(now));
         const QStringList diff = differences(raw, now);
-        if (!diff.isEmpty()) // not our problem, but worth knowing
+        *complete = diff.isEmpty();
+        if (!diff.isEmpty())
             *log << QString::fromUtf8("Írási próba: létrehozáskor kimaradt: ") + diff.join(", ");
     }
     return true;
@@ -282,8 +323,13 @@ QStringList ttWriteSelfTest(TtTransport *http, QStringList *log)
     raw.insert("dueDate", ttFormatDate(due));
     raw.insert("reminders", QVariantList() << "TRIGGER:PT0S");
     TestTask task;
-    if (!createTestTask(http, raw, &task, log))
+    bool created = false;
+    if (!createTestTask(http, raw, &task, &created, log))
         return works;
+    if (created) {
+        step(log, "létrehozás", true, QString());
+        works << "create";
+    }
     TtChange edit;
     edit.setTitle = edit.setText = edit.setDue = true;
     edit.title = QString::fromUtf8("SyncBerry próba 2 (törölhető)");
@@ -316,7 +362,7 @@ QStringList ttWriteSelfTest(TtTransport *http, QStringList *log)
         list.insert("desc", QString::fromUtf8("leírás"));
         list.insert("items", QVariantList() << a << b);
         TestTask checklist;
-        if (createTestTask(http, list, &checklist, log)) {
+        if (createTestTask(http, list, &checklist, &created, log)) {
             TtChange rename;
             rename.setTitle = true;
             rename.title = edit.title;

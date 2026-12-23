@@ -30,6 +30,7 @@ struct TtTask {
     QStringList rawTags; // the tags as TickTick stores them, in the order of tags
     bool textEditable;   // the text is exactly the "content" field
     bool hasItems;       // checklist
+    QString timeZone;    // IANA name
     TtTask() : completed(false), isNote(false), repeating(false), textEditable(false), hasItems(false) {}
 };
 

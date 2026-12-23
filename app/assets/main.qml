@@ -37,7 +37,7 @@ Page {
         Container {
             topPadding: 20; leftPadding: 20; rightPadding: 20; bottomPadding: 20
             Label {
-                text: "TickTick → Remember, kipipálás és szerkesztés visszafelé is"
+                text: "TickTick ↔ Remember"
                 multiline: true
                 textStyle.base: SystemDefaults.TextStyles.SubtitleText
             }

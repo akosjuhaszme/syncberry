@@ -26,7 +26,7 @@ class SyncController : public QObject
     Q_PROPERTY(QString log READ log NOTIFY logChanged)
     Q_PROPERTY(QString lastSync READ lastSync NOTIFY busyChanged)
     Q_PROPERTY(bool writeBack READ writeBack NOTIFY writeBackChanged)
-    // Changes waiting for the user's approval because there are many of them.
+    // Changes waiting for the user's approval because they are many or old.
     Q_PROPERTY(int pending READ pending NOTIFY writeBackChanged)
 public:
     explicit SyncController(QObject *parent = 0);
@@ -89,6 +89,7 @@ private:
     QMap<QString, int> m_kinds; // TickTick kind -> count, for the log
     int m_errors;
     PhoneChanges m_changes;
+    QMap<QString, bb::pim::notebook::NotebookId> m_folders; // synced task lists
     int m_pending;
     int m_approved; // changes the user approved for the running sync
     QTimer m_autoTimer;
