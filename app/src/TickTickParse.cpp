@@ -79,7 +79,14 @@ QList<TtTask> ttParseProjectData(const QVariant &json)
         t.text = parts.join("\n");
         t.due = ttParseDate(m.value("dueDate").toString());
         t.completed = m.value("status").toInt() == 2;
-        t.isNote = m.value("kind").toString().compare("NOTE", Qt::CaseInsensitive) == 0;
+        t.kind = m.value("kind").toString().toUpper();
+        t.isNote = t.kind == QLatin1String("NOTE");
+        const QVariantList tags = m.value("tags").toList();
+        for (int j = 0; j < tags.size(); ++j) {
+            const QString tag = tags.at(j).toString().simplified().replace(QLatin1Char(' '), QLatin1Char('_'));
+            if (!tag.isEmpty())
+                t.tags << tag;
+        }
         if (!t.id.isEmpty())
             out << t;
     }

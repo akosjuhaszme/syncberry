@@ -140,6 +140,7 @@ void SyncController::syncNow()
     m_queue.clear();
     m_fetchedProjects.clear();
     m_seenTasks.clear();
+    m_kinds.clear();
     m_written = 0;
     m_errors = 0;
 
@@ -194,6 +195,11 @@ void SyncController::fetchNextProject()
         const int completed = m_store.completeMissing(m_fetchedProjects, m_seenTasks);
         if (completed)
             append(QString("%1 feladat kész/törölt lett TickTickben, Remember-ben késznek jelölve.").arg(completed));
+        QStringList kinds;
+        for (QMap<QString, int>::const_iterator it = m_kinds.constBegin(); it != m_kinds.constEnd(); ++it)
+            kinds << QString("%1: %2").arg(it.key()).arg(it.value());
+        if (!kinds.isEmpty())
+            append("TickTick típusok: " + kinds.join(", "));
         finish(m_errors == 0);
         return;
     }
@@ -236,12 +242,17 @@ void SyncController::onProjectDataReply()
         fetchNextProject();
         return;
     }
-    int ok = 0;
+    const NotebookId notes = m_store.notesFolderId();
+    int ok = 0, noteCount = 0, moved = 0;
     for (int i = 0; i < tasks.size(); ++i) {
         TtTask t = tasks.at(i);
         if (t.projectId.isEmpty())
             t.projectId = projectId;
-        if (m_store.upsert(t, m_current, folder, &log))
+        ++m_kinds[t.kind.isEmpty() ? QString("nincs megadva") : t.kind];
+        const bool isNote = m_current.isNote || t.isNote;
+        if (isNote)
+            ++noteCount;
+        if (m_store.upsert(t, m_current, isNote ? notes : folder, &moved, &log))
             ++ok;
         else
             ++m_errors;
@@ -251,7 +262,12 @@ void SyncController::onProjectDataReply()
     m_written += ok;
     if (!log.isEmpty())
         append(log.trimmed());
-    append(QString("%1: %2/%3 bejegyzés").arg(m_current.name).arg(ok).arg(tasks.size()));
+    QString line = QString("%1: %2/%3 bejegyzés").arg(m_current.name).arg(ok).arg(tasks.size());
+    if (noteCount)
+        line += QString(", ebből %1 jegyzet").arg(noteCount);
+    if (moved)
+        line += QString(", áthelyezve: %1").arg(moved);
+    append(line);
     fetchNextProject();
 }
 

@@ -7,6 +7,7 @@
 #include "TlsHttp.h"
 
 #include <QList>
+#include <QMap>
 #include <QtCore/QFutureWatcher>
 #include <QObject>
 #include <QSet>
@@ -65,6 +66,7 @@ private:
     QSet<QString> m_fetchedProjects;
     QSet<QString> m_seenTasks;
     int m_written;
+    QMap<QString, int> m_kinds; // TickTick kind -> count, for the log
     int m_errors;
     QTimer m_autoTimer;
 };

@@ -15,13 +15,23 @@ RememberStore::RememberStore(NotebookService *service)
 {
 }
 
+// Never look the folder up by name: a synced list called "... Notes" would match too.
 Notebook RememberStore::notesFolder() const
 {
-    const QList<Notebook> books = m_service->notebooks();
-    for (int i = 0; i < books.size(); ++i)
-        if (books.at(i).name().contains(QLatin1String("Notes")) && books.at(i).allowAddNotebookEntry())
-            return books.at(i);
-    return Notebook();
+    return m_service->defaultNotesNotebook();
+}
+
+NotebookId RememberStore::notesFolderId() const
+{
+    return notesFolder().id();
+}
+
+// Remember silently ignores changes a folder does not allow, so read the entry back.
+bool RememberStore::isPlaced(const NotebookEntryId &id, const NotebookId &folder, bool isNote) const
+{
+    const NotebookEntry e = m_service->notebookEntry(id);
+    return e.isValid() && e.parentNotebookId().toString() == folder.toString()
+        && (e.status() == NotebookEntryStatus::NotActionable) == isNote;
 }
 
 NotebookId RememberStore::folderFor(const TtProject &project, QString *log)
@@ -55,9 +65,33 @@ NotebookId RememberStore::folderFor(const TtProject &project, QString *log)
     return nb.id();
 }
 
-bool RememberStore::upsert(const TtTask &task, const TtProject &project,
-                           const NotebookId &folder, QString *log)
+static void fillEntry(NotebookEntry *entry, const TtTask &task, const TtProject &project, bool isNote)
 {
+    QString text = task.text;
+    // The notebook API has no tag setter, so tags become a searchable "#tag" line.
+    if (!task.tags.isEmpty())
+        text += QString(text.isEmpty() ? "#" : "\n\n#") + task.tags.join(" #");
+    if (isNote)
+        text += QString::fromUtf8("\n\n\xE2\x80\x94 TickTick: ") + project.name;
+    NotebookEntryDescription desc;
+    desc.setText(text);
+
+    entry->setTitle(task.title);
+    entry->setDescription(desc);
+    if (isNote)
+        entry->setStatus(NotebookEntryStatus::NotActionable);
+    else
+        entry->setStatus(task.completed ? NotebookEntryStatus::Completed : NotebookEntryStatus::NotCompleted);
+    if (!isNote && task.due.isValid())
+        entry->setDueDateTime(task.due);
+    else
+        entry->resetDueDateTime();
+}
+
+bool RememberStore::upsert(const TtTask &task, const TtProject &project,
+                           const NotebookId &folder, int *moved, QString *log)
+{
+    const bool isNote = project.isNote || task.isNote;
     const QString key = "entry/" + task.id;
     const QStringList stored = m_settings.value(key).toString().split('|');
 
@@ -65,36 +99,41 @@ bool RememberStore::upsert(const TtTask &task, const TtProject &project,
     if (stored.size() == 2)
         entry = m_service->notebookEntry(NotebookEntryId(stored.at(0)));
     const bool exists = entry.isValid();
+    const bool misplaced = exists && entry.parentNotebookId().toString() != folder.toString();
 
-    QString text = task.text;
-    if (project.isNote)
-        text += QString::fromUtf8("\n\n\xE2\x80\x94 TickTick: ") + project.name;
-    NotebookEntryDescription desc;
-    desc.setText(text);
-
-    entry.setTitle(task.title);
-    entry.setDescription(desc);
-    if (project.isNote) {
-        entry.setStatus(NotebookEntryStatus::NotActionable);
-        entry.resetDueDateTime();
-    } else {
-        entry.setStatus(task.completed ? NotebookEntryStatus::Completed : NotebookEntryStatus::NotCompleted);
-        if (task.due.isValid())
-            entry.setDueDateTime(task.due);
-        else
-            entry.resetDueDateTime();
-    }
-
+    fillEntry(&entry, task, project, isNote);
     NotebookServiceResult::Type r;
     if (exists)
         r = m_service->updateNotebookEntry(entry, folder);
     else
         r = m_service->addNotebookEntry(&entry, folder);
+
+    if (misplaced && (r != NotebookServiceResult::Success || !isPlaced(entry.id(), folder, isNote))) {
+        // Remember refused the move: write a new entry, then delete the old one
+        // (created by an earlier sync). Files attached on the phone would be lost.
+        if (!entry.attachments().isEmpty()) {
+            *log += QString::fromUtf8("Nem helyezhető át, mert csatolmánya van: %1\n").arg(task.title);
+            return false;
+        }
+        const NotebookEntryId oldId = entry.id();
+        NotebookEntry fresh;
+        fillEntry(&fresh, task, project, isNote);
+        if (entry.reminderTime().isValid())
+            fresh.setReminderTime(entry.reminderTime());
+        r = m_service->addNotebookEntry(&fresh, folder);
+        if (r == NotebookServiceResult::Success) {
+            entry = fresh;
+            if (m_service->deleteNotebookEntry(oldId) != NotebookServiceResult::Success)
+                *log += QString::fromUtf8("A régi példány nem törölhető: %1\n").arg(task.title);
+        }
+    }
     if (r != NotebookServiceResult::Success) {
         *log += QString("Hiba (%1) ennél: %2\n").arg(int(r)).arg(task.title);
         return false;
     }
     m_settings.setValue(key, entry.id().toString() + "|" + project.id);
+    if (misplaced)
+        ++*moved;
     return true;
 }
 
