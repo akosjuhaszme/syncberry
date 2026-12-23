@@ -51,4 +51,8 @@ QByteArray ttToJson(const QVariant &v);
 // line made up entirely of #words counts as tags.
 void ttSplitTags(const QString &text, QString *body, QStringList *tags);
 
+// Text of an HTML entry with its line breaks. Remember turns an entry into HTML
+// when it is created or edited there; checkboxes become the marks used above.
+QString ttHtmlToText(const QString &html);
+
 #endif

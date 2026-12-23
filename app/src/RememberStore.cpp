@@ -77,10 +77,16 @@ static QString entryText(const TtTask &task, const TtProject &project, bool isNo
     return text;
 }
 
+static QString entryPlainText(const NotebookEntry &entry)
+{
+    const NotebookEntryDescription d = entry.description();
+    return d.type() == NotebookEntryDescription::HTML ? ttHtmlToText(d.text()) : d.plainText();
+}
+
 static bool sameText(const NotebookEntry &entry, const QString &title, const QString &text)
 {
     return entry.title().simplified() == title.simplified()
-        && entry.description().plainText().simplified() == text.simplified();
+        && entryPlainText(entry).simplified() == text.simplified();
 }
 
 // Deletes an entry SyncBerry wrote. An entry that is already gone counts as deleted.
@@ -123,7 +129,7 @@ static EntryData dataOf(const NotebookEntry &entry)
 {
     EntryData d;
     d.title = entry.title();
-    d.text = entry.description().plainText();
+    d.text = entryPlainText(entry);
     d.due = entry.dueDateTime();
     d.completed = entry.status() == NotebookEntryStatus::Completed;
     return d;
@@ -177,6 +183,7 @@ void RememberStore::saveBase(const QString &taskId, const EntryData &phone, cons
     m.insert("due", ttFormatDate(phone.due));
     m.insert("completed", phone.completed);
     m.insert("tt", fingerprint);
+    m.insert("v", 2); // 0.2.0 stored the API's own plain text
     m_settings.setValue("base/" + taskId, m);
 }
 
@@ -314,7 +321,7 @@ bool RememberStore::upsert(const TtTask &task, const TtProject &project,
     NotebookEntry entry;
     if (stored.size() == 2)
         entry = m_service->notebookEntry(NotebookEntryId(stored.at(0)));
-    const QVariantMap known = base(task.id);
+    QVariantMap known = base(task.id);
     if (stored.size() == 2 && !entry.isValid() && !known.isEmpty()) {
         entry = findMoved(known);
         if (!entry.isValid()) {
@@ -323,6 +330,17 @@ bool RememberStore::upsert(const TtTask &task, const TtProject &project,
             return true;
         }
         m_settings.setValue(key, entry.id().toString() + "|" + project.id);
+    }
+    if (entry.isValid() && !known.isEmpty() && !known.contains("v")) {
+        // An entry nobody touched since 0.2.0 must not look edited just because the text is read differently.
+        EntryData now = dataOf(entry), old = now;
+        old.text = entry.description().plainText();
+        const EntryData last = dataOf(known);
+        if (sameContent(old, last)) {
+            now.completed = last.completed;
+            saveBase(task.id, now, known.value("tt").toString());
+            known = base(task.id);
+        }
     }
     const bool exists = entry.isValid();
     const bool misplaced = exists && entry.parentNotebookId().toString() != folder.toString();
@@ -569,11 +587,12 @@ void RememberStore::tagProbe(QString *log) const
             ++found;
             const NotebookEntry e = m_service->notebookEntry(entries.at(i).id());
             const NotebookEntryDescription d = e.description();
-            *log += QString::fromUtf8("Címkepróba: mappa %1, a mappa %2 címkét, leírás típusa %3, szövege: [%4]\n")
+            *log += QString::fromUtf8("Címkepróba: mappa %1, a mappa %2 címkét, leírás típusa %3, a címke %4 a leírásban, szövege: [%5]\n")
                         .arg(books.at(k).id().toString(),
                              books.at(k).hasNotebookEntryConstraint(NotebookEntryConstraint::TagsNotSupported)
                                  ? QString("nem enged") : QString("enged"),
-                             d.type() == NotebookEntryDescription::HTML ? QString("HTML") : QString("sima"), d.text().left(300));
+                             d.type() == NotebookEntryDescription::HTML ? QString("HTML") : QString("sima"),
+                             d.text().contains(tag) ? QString("benne van") : QString("nincs"), entryPlainText(e).left(300));
         }
     }
     if (!found) {
