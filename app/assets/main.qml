@@ -37,7 +37,7 @@ Page {
         Container {
             topPadding: 20; leftPadding: 20; rightPadding: 20; bottomPadding: 20
             Label {
-                text: "TickTick → Remember, kipipálás visszafelé is"
+                text: "TickTick → Remember, kipipálás és szerkesztés visszafelé is"
                 multiline: true
                 textStyle.base: SystemDefaults.TextStyles.SubtitleText
             }
@@ -58,7 +58,7 @@ Page {
                 }
             }
             Label {
-                text: sync.writeBack ? "Kipipálás visszaírása: bekapcsolva" : "Kipipálás visszaírása: kikapcsolva"
+                text: sync.writeBack ? "Visszaírás a TickTickbe: bekapcsolva" : "Visszaírás a TickTickbe: kikapcsolva"
             }
             Button {
                 text: sync.writeBack ? "Visszaírás kikapcsolása" : "Visszaírás bekapcsolása"
@@ -67,7 +67,7 @@ Page {
             }
             Button {
                 visible: sync.pending > 0
-                text: "Kipipálások elküldése: " + sync.pending
+                text: "Változások elküldése: " + sync.pending
                 enabled: !sync.busy
                 onClicked: sync.sendPending()
             }

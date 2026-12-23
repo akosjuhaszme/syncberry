@@ -2,6 +2,7 @@
 #include "TickTickParse.h"
 
 #include <QCryptographicHash>
+#include <QRegExp>
 #include <QStringList>
 #include <QVariantList>
 #include <QVariantMap>
@@ -78,12 +79,16 @@ TtTask ttParseTask(const QVariantMap &m)
     t.completed = m.value("status").toInt() == 2;
     t.kind = m.value("kind").toString().toUpper();
     t.isNote = t.kind == QLatin1String("NOTE");
+    t.hasItems = !items.isEmpty();
+    t.textEditable = items.isEmpty() && desc.isEmpty() && t.kind != QLatin1String("CHECKLIST");
     t.repeating = !m.value("repeatFlag").toString().isEmpty();
     const QVariantList tags = m.value("tags").toList();
     for (int j = 0; j < tags.size(); ++j) {
         const QString tag = tags.at(j).toString().simplified().replace(QLatin1Char(' '), QLatin1Char('_'));
-        if (!tag.isEmpty())
+        if (!tag.isEmpty()) {
             t.tags << tag;
+            t.rawTags << tags.at(j).toString();
+        }
     }
     return t;
 }
@@ -170,4 +175,109 @@ QByteArray ttToJson(const QVariant &v)
     default:
         return jsonString(v.toString());
     }
+}
+
+void ttSplitTags(const QString &text, QString *body, QStringList *tags)
+{
+    *body = text;
+    tags->clear();
+    int end = text.size();
+    while (end > 0 && text.at(end - 1).isSpace())
+        --end;
+    const int start = end > 0 ? text.lastIndexOf(QLatin1Char('\n'), end - 1) + 1 : 0;
+    const QStringList words = text.mid(start, end - start).simplified().split(' ', QString::SkipEmptyParts);
+    for (int i = 0; i < words.size(); ++i)
+        if (words.at(i).size() < 2 || words.at(i).at(0) != QLatin1Char('#') || words.at(i).at(1) == QLatin1Char('#'))
+            return;
+    for (int i = 0; i < words.size(); ++i)
+        if (!tags->contains(words.at(i).mid(1)))
+            *tags << words.at(i).mid(1);
+    if (tags->isEmpty())
+        return;
+    int bodyEnd = start;
+    while (bodyEnd > 0 && text.at(bodyEnd - 1).isSpace())
+        --bodyEnd;
+    *body = text.left(bodyEnd);
+}
+
+static QString decodeEntity(const QString &name)
+{
+    bool ok = false;
+    uint code = 0;
+    if (name.startsWith("#x", Qt::CaseInsensitive))
+        code = name.mid(2).toUInt(&ok, 16);
+    else if (name.startsWith('#'))
+        code = name.mid(1).toUInt(&ok);
+    if (ok && code)
+        return QString::fromUcs4(&code, 1);
+    if (name == "amp") return "&";
+    if (name == "lt") return "<";
+    if (name == "gt") return ">";
+    if (name == "quot") return "\"";
+    if (name == "apos") return "'";
+    if (name == "nbsp") return " ";
+    return QString();
+}
+
+static bool isBlockTag(const QString &tag)
+{
+    return tag == "div" || tag == "p" || tag == "li" || tag == "ul" || tag == "ol" || tag == "tr"
+        || tag == "table" || tag == "blockquote" || (tag.size() == 2 && tag.at(0) == 'h' && tag.at(1).isDigit());
+}
+
+QString ttHtmlToText(const QString &html)
+{
+    // Without any line markup the line breaks in the source are the real ones.
+    const bool markup = html.contains(QRegExp("<(br|div|p|li|tr|h[1-6])[\\s/>]", Qt::CaseInsensitive));
+    QString out;
+    int i = 0;
+    while (i < html.size()) {
+        const QChar ch = html.at(i);
+        if (ch == '<') {
+            if (html.mid(i, 4) == "<!--") {
+                const int end = html.indexOf("-->", i + 4);
+                i = end < 0 ? html.size() : end + 3;
+                continue;
+            }
+            int end = html.indexOf('>', i);
+            if (end < 0)
+                break;
+            const QString inside = html.mid(i + 1, end - i - 1).toLower();
+            i = end + 1;
+            const bool closing = inside.startsWith('/');
+            const QString tag = inside.mid(closing ? 1 : 0).section(QRegExp("[\\s/]"), 0, 0);
+            if (!closing && !inside.endsWith('/') && (tag == "head" || tag == "style" || tag == "script" || tag == "title")) {
+                const int close = html.indexOf("</" + tag, i, Qt::CaseInsensitive);
+                end = close < 0 ? -1 : html.indexOf('>', close);
+                i = end < 0 ? html.size() : end + 1;
+            } else if (tag == "br") {
+                out += '\n';
+            } else if (isBlockTag(tag)) {
+                if (!out.isEmpty() && !out.endsWith('\n'))
+                    out += '\n';
+            } else if (tag == "input" && inside.contains("checkbox")) {
+                out += QString::fromUtf8(inside.contains(QRegExp("\\schecked")) ? "\xE2\x98\x91 " : "\xE2\x98\x90 ");
+            }
+            continue;
+        }
+        if (ch == '&') {
+            const int end = html.indexOf(';', i);
+            const QString text = end > i && end - i <= 10 ? decodeEntity(html.mid(i + 1, end - i - 1)) : QString();
+            if (!text.isEmpty()) {
+                out += text;
+                i = end + 1;
+                continue;
+            }
+        }
+        if (markup && (ch == '\n' || ch == '\r' || ch == '\t' || ch == ' ')) {
+            if (!out.isEmpty() && !out.at(out.size() - 1).isSpace())
+                out += ' ';
+        } else {
+            out += ch;
+        }
+        ++i;
+    }
+    // Spaces before a line break come from the source layout.
+    out.replace(QRegExp("[ \\t]+\\n"), "\n");
+    return out.trimmed();
 }

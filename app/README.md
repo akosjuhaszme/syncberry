@@ -1,13 +1,15 @@
 # SyncBerry (v0.2)
 
-TickTick → BlackBerry 10 Remember, natív Cascades app. Visszafelé egyelőre a kipipálás megy.
+TickTick → BlackBerry 10 Remember, natív Cascades app. Visszafelé a kipipálás és a szerkesztés megy.
 
 - Belépés: TickTick személyes API token (web: Beállítások > Fiók > API Token), az app a telefonon tárolja.
 - Feladatlisták → saját Remember mappák („TickTick: <lista>”), NOTE típusú listák és a feladatlistákban lévő egyes jegyzetek (task `kind` = `NOTE`) → gyári „Unfiled Entries - Notes” mappa. A korábban feladatként áthozott jegyzeteket a következő szinkron áthelyezi.
 - Címkék → `#címke` sor a bejegyzés szövegének végén (a BB10 notebook API-ban nincs címkekezelés).
 - A TickTickben kész/törölt feladatok a Remember-ben késznek jelölődnek.
-- Visszaírás (alapból kikapcsolva): a Rememberben kipipált feladat a TickTickben is kész lesz. Bekapcsoláskor az app egy eldobható feladaton kipróbálja az írást. Ismétlődő feladatot nem küld, ötnél több kipipálásnál jóváhagyást kér.
-- A telefonon átírt bejegyzést nem írja felül, a telefonon töröltet nem hozza vissza (ezeket még nem küldi el). Ha mindkét oldal változott, a TickTické nyer, a telefonos változat másolatként megmarad.
+- Visszaírás (alapból kikapcsolva): a Rememberben kipipált feladat a TickTickben is kész lesz, az átírt cím, szöveg, határidő és `#címke` is átmegy. Bekapcsoláskor az app eldobható feladatokon kipróbálja, mit enged a TickTick, és csak azt használja. Ötnél több változásnál jóváhagyást kér.
+- Címkézés a telefonon: a szöveg utolsó sorába csak `#címke` szavakat írj.
+- Ami nem megy vissza, az a telefonon marad: ellenőrzőlistás vagy leírásos feladat szövege, ismétlődő feladat kipipálása és határideje, törlés, új bejegyzés.
+- Ha mindkét oldal változott, a TickTické nyer, a telefonos változat másolatként megmarad.
 - „Címkepróba”: csak olvas, azt nézi meg, látszik-e egy Remember-címke a hivatalos API-n.
 - Első szinkronkor törli a próba-app „Remember Sync teszt” mappáját.
 

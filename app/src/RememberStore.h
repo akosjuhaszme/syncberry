@@ -25,11 +25,11 @@ struct EntryData {
 
 // What a sync found on the phone side.
 struct PhoneChanges {
-    QList<TtCompletion> completions; // ticked off in Remember, still open in TickTick
-    int edited;                      // edited in Remember, kept as they are
-    int deleted;                     // deleted in Remember, not brought back
+    QList<TtChange> toSend; // edited or ticked off in Remember, unchanged in TickTick
+    int kept;               // edits that cannot be sent back, kept on the phone
+    int deleted;            // deleted in Remember, not brought back
     int moved;
-    PhoneChanges() : edited(0), deleted(0), moved(0) {}
+    PhoneChanges() : kept(0), deleted(0), moved(0) {}
 };
 
 // Writes TickTick data into the native Remember database and detects what was
@@ -60,7 +60,10 @@ public:
     // Tasks of the given lists that are no longer returned by TickTick
     // (completed or deleted there) are marked completed in Remember.
     int completeMissing(const QSet<QString> &fetchedProjects, const QSet<QString> &seenTasks);
-    // Call after a completion reached TickTick.
+    // What TickTick accepted in the write test, see ttWriteSelfTest().
+    void setWritable(const QStringList &works) { m_writable = works; }
+    // Call after the change (or its edit part) reached TickTick.
+    void editSent(const TtChange &change, const QString &fingerprint);
     void completionSent(const QString &taskId);
     // Lets the next sync recreate the entries deleted on the phone. Returns how many.
     int restoreDeleted();
@@ -80,9 +83,13 @@ private:
     QVariantMap base(const QString &taskId) const;
     void saveBase(const QString &taskId, const EntryData &phone, const QString &fingerprint);
     bb::pim::notebook::NotebookEntry findMoved(const QVariantMap &base);
+    // Fills in what was edited; returns what cannot be sent back (empty if nothing).
+    QStringList collectEdit(const EntryData &phone, const EntryData &last, const TtTask &task,
+                            bool isNote, TtChange *change) const;
     bool saveCopy(const EntryData &phone, bool isNote, const bb::pim::notebook::NotebookId &folder, QString *log);
     bb::pim::notebook::NotebookService *m_service;
     QSettings m_settings;
+    QStringList m_writable;
 };
 
 #endif
