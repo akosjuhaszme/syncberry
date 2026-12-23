@@ -1,17 +1,15 @@
 // SPDX-License-Identifier: MIT
-// Writes phone-side changes back to TickTick. Everything here is synchronous and
-// runs on a worker thread. Every write is read back and compared, because the
-// TickTick API does not document what happens to fields a request leaves out.
+// Writes phone-side changes back to TickTick (so far: completing a task).
+// Everything here is synchronous and runs on a worker thread. The task is read
+// right before and after each write, so a stale or failed write is noticed.
 #ifndef TICKTICKWRITE_H
 #define TICKTICKWRITE_H
 
 #include "TickTickParse.h"
 
 #include <QByteArray>
-#include <QMetaType>
 #include <QString>
 #include <QStringList>
-#include <QVariantMap>
 
 // Transport, replaced by a fake server in tests.
 struct TtTransport {
@@ -21,36 +19,20 @@ struct TtTransport {
                         QByteArray *reply, QString *error) = 0;
 };
 
-// One phone-side change. An empty taskId means a new task.
-struct TtChange {
-    QString entryId;     // the Remember entry it came from
+// A task ticked off on the phone.
+struct TtCompletion {
     QString taskId;
     QString projectId;
-    QString expected;    // ttFingerprint() the phone's version is based on
-    bool setTitle, setText, setDue, setTags, complete;
-    QString title;       // always filled, also used in the log
-    QString text;        // without the tag line
-    QDateTime due;       // invalid = no due date
-    QStringList tags;
-    // What the phone showed when the change was collected.
-    QString phoneText;
-    TtChange() : setTitle(false), setText(false), setDue(false), setTags(false), complete(false) {}
-    bool isEmpty() const { return !taskId.isEmpty() && !setTitle && !setText && !setDue && !setTags && !complete; }
+    QString title;       // for the log
+    QString expected;    // ttFingerprint() of the version the phone shows
 };
 
-struct TtWriteResult {
-    bool edited;         // title/text/due/tags (or the new task) are in TickTick
-    bool completed;
-    bool damaged;        // TickTick changed something SyncBerry did not send: stop writing
-    TtTask task;         // the task as TickTick returned it last
-    QString message;     // for the log, empty on success
-    TtWriteResult() : edited(false), completed(false), damaged(false) {}
-};
+// Completes the task if it is still open and unchanged. Returns an empty string
+// on success, otherwise the reason for the log.
+QString ttComplete(TtTransport *http, const TtCompletion &completion);
 
-TtWriteResult ttWriteChange(TtTransport *http, const TtChange &change);
-
-// Creates a throwaway task, edits, completes and deletes it. True if TickTick
-// behaved as expected and nothing was lost; *log gets one line per step.
+// Creates a throwaway task, completes it and deletes it again. True if TickTick
+// behaved as expected; *log gets one line per step.
 bool ttWriteSelfTest(TtTransport *http, QStringList *log);
 
 #endif

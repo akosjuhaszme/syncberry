@@ -54,11 +54,6 @@ QList<TtProject> ttParseProjects(const QVariant &json)
     return out;
 }
 
-static QString shownTag(const QString &tag)
-{
-    return tag.simplified().replace(QLatin1Char(' '), QLatin1Char('_'));
-}
-
 TtTask ttParseTask(const QVariantMap &m)
 {
     TtTask t;
@@ -83,15 +78,12 @@ TtTask ttParseTask(const QVariantMap &m)
     t.completed = m.value("status").toInt() == 2;
     t.kind = m.value("kind").toString().toUpper();
     t.isNote = t.kind == QLatin1String("NOTE");
-    t.textEditable = items.isEmpty() && desc.isEmpty() && t.kind != QLatin1String("CHECKLIST");
     t.repeating = !m.value("repeatFlag").toString().isEmpty();
     const QVariantList tags = m.value("tags").toList();
     for (int j = 0; j < tags.size(); ++j) {
-        const QString tag = shownTag(tags.at(j).toString());
-        if (!tag.isEmpty()) {
+        const QString tag = tags.at(j).toString().simplified().replace(QLatin1Char(' '), QLatin1Char('_'));
+        if (!tag.isEmpty())
             t.tags << tag;
-            t.rawTags << tags.at(j).toString();
-        }
     }
     return t;
 }
@@ -178,27 +170,4 @@ QByteArray ttToJson(const QVariant &v)
     default:
         return jsonString(v.toString());
     }
-}
-
-void ttSplitTags(const QString &text, QString *body, QStringList *tags)
-{
-    *body = text;
-    tags->clear();
-    int end = text.size();
-    while (end > 0 && text.at(end - 1).isSpace())
-        --end;
-    const int start = end > 0 ? text.lastIndexOf(QLatin1Char('\n'), end - 1) + 1 : 0;
-    const QStringList words = text.mid(start, end - start).simplified().split(' ', QString::SkipEmptyParts);
-    for (int i = 0; i < words.size(); ++i)
-        if (words.at(i).size() < 2 || words.at(i).at(0) != QLatin1Char('#') || words.at(i).at(1) == QLatin1Char('#'))
-            return;
-    for (int i = 0; i < words.size(); ++i)
-        if (!tags->contains(words.at(i).mid(1)))
-            *tags << words.at(i).mid(1);
-    if (tags->isEmpty())
-        return;
-    int bodyEnd = start;
-    while (bodyEnd > 0 && text.at(bodyEnd - 1).isSpace())
-        --bodyEnd;
-    *body = text.left(bodyEnd);
 }

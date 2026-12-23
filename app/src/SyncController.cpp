@@ -14,15 +14,57 @@ static const char *kApiHost = "api.ticktick.com";
 static const char *kApiBase = "/open/v1";
 static const char *kCaFile = "app/native/assets/cacert.pem";
 
+static const int kMaxUnapproved = 5;
+
 // Runs on a worker thread. BB10's own TLS stack (Qt 4 + system OpenSSL) fails the
 // handshake with api.ticktick.com, so the bundled Mbed TLS is used instead.
-static TlsHttpResult runGet(const QString &path, const QByteArray &token)
+static TlsHttpResult runRequest(const char *method, const QString &path, const QByteArray &token, const QByteArray &json)
 {
     std::vector<std::string> headers;
     headers.push_back("Authorization: Bearer " + std::string(token.constData(), token.size()));
     headers.push_back("Accept: application/json");
-    headers.push_back("User-Agent: SyncBerry/0.1 (BlackBerry 10)");
-    return tlsHttpGet(kApiHost, std::string((QString::fromLatin1(kApiBase) + path).toUtf8().constData()), headers, kCaFile, 30000);
+    headers.push_back("User-Agent: SyncBerry/0.2 (BlackBerry 10)");
+    return tlsHttpRequest(method, kApiHost, std::string((QString::fromLatin1(kApiBase) + path).toUtf8().constData()),
+                          headers, std::string(json.constData(), json.size()), kCaFile, 30000);
+}
+
+static TlsHttpResult runGet(const QString &path, const QByteArray &token)
+{
+    return runRequest("GET", path, token, QByteArray());
+}
+
+struct HttpTransport : public TtTransport {
+    QByteArray token;
+    virtual int request(const char *method, const QString &path, const QByteArray &json,
+                        QByteArray *reply, QString *error)
+    {
+        const TlsHttpResult r = runRequest(method, path, token, json);
+        *reply = QByteArray(r.body.data(), int(r.body.size()));
+        *error = QString::fromUtf8(r.error.c_str());
+        return r.error.empty() ? r.status : 0;
+    }
+};
+
+// One message per completion, empty on success.
+static QStringList runCompletions(const QList<TtCompletion> &list, const QByteArray &token)
+{
+    HttpTransport http;
+    http.token = token;
+    QStringList out;
+    for (int i = 0; i < list.size(); ++i)
+        out << ttComplete(&http, list.at(i));
+    return out;
+}
+
+// The log, with "ok" as the last line on success.
+static QStringList runSelfTest(const QByteArray &token)
+{
+    HttpTransport http;
+    http.token = token;
+    QStringList log;
+    if (ttWriteSelfTest(&http, &log))
+        log << "ok";
+    return log;
 }
 
 SyncController::SyncController(QObject *parent)
@@ -33,7 +75,9 @@ SyncController::SyncController(QObject *parent)
       m_store(m_service),
       m_busy(false),
       m_written(0),
-      m_errors(0)
+      m_errors(0),
+      m_pending(0),
+      m_approved(0)
 {
     if (!m_tlsReady)
         append(QString::fromUtf8("Hiba: a TLS könyvtár nem indult el."));
@@ -81,8 +125,76 @@ void SyncController::setToken(const QString &token)
 void SyncController::clearToken()
 {
     m_settings.remove("token");
+    disableWriteBack(); // another account has to pass the write test again
     append("Token törölve.");
     emit tokenChanged();
+}
+
+bool SyncController::writeBack() const
+{
+    return m_settings.value("writeBack").toBool();
+}
+
+void SyncController::enableWriteBack()
+{
+    if (m_busy || !hasToken() || writeBack())
+        return;
+    m_busy = true;
+    emit busyChanged();
+    append(QString::fromUtf8("Írási próba egy eldobható TickTick-feladattal..."));
+    QFutureWatcher<QStringList> *w = new QFutureWatcher<QStringList>(this);
+    connect(w, SIGNAL(finished()), this, SLOT(onSelfTestDone()));
+    w->setFuture(QtConcurrent::run(runSelfTest, m_settings.value("token").toString().toLatin1()));
+}
+
+void SyncController::onSelfTestDone()
+{
+    QFutureWatcher<QStringList> *w = static_cast<QFutureWatcher<QStringList> *>(sender());
+    w->deleteLater();
+    QStringList log = w->result();
+    const bool good = !log.isEmpty() && log.last() == QLatin1String("ok");
+    if (good)
+        log.removeLast();
+    for (int i = 0; i < log.size(); ++i)
+        append(log.at(i));
+    if (good)
+        m_settings.setValue("writeBack", true);
+    append(good ? QString::fromUtf8("Visszaírás bekapcsolva: a Rememberben kipipált feladat a TickTickben is kész lesz.")
+                : QString::fromUtf8("A visszaírás kikapcsolva maradt."));
+    m_busy = false;
+    emit busyChanged();
+    emit writeBackChanged();
+}
+
+void SyncController::disableWriteBack()
+{
+    if (writeBack())
+        append(QString::fromUtf8("Visszaírás kikapcsolva."));
+    m_settings.setValue("writeBack", false);
+    m_pending = 0;
+    emit writeBackChanged();
+}
+
+void SyncController::sendPending()
+{
+    if (m_busy || !m_pending)
+        return;
+    m_approved = m_pending;
+    syncNow();
+}
+
+void SyncController::restoreDeleted()
+{
+    if (m_busy)
+        return;
+    append(QString::fromUtf8("%1 törölt bejegyzést hoz vissza a következő szinkron.").arg(m_store.restoreDeleted()));
+}
+
+void SyncController::tagProbe()
+{
+    QString log;
+    m_store.tagProbe(&log);
+    append(log.trimmed());
 }
 
 void SyncController::append(const QString &line)
@@ -141,6 +253,7 @@ void SyncController::syncNow()
     m_fetchedProjects.clear();
     m_seenTasks.clear();
     m_kinds.clear();
+    m_changes = PhoneChanges();
     m_written = 0;
     m_errors = 0;
 
@@ -200,7 +313,11 @@ void SyncController::fetchNextProject()
             kinds << QString("%1: %2").arg(it.key()).arg(it.value());
         if (!kinds.isEmpty())
             append("TickTick típusok: " + kinds.join(", "));
-        finish(m_errors == 0);
+        if (m_changes.edited)
+            append(QString::fromUtf8("%1 bejegyzést a telefonon átírtál: ezeket nem írtam felül, és még nem küldöm el.").arg(m_changes.edited));
+        if (m_changes.deleted)
+            append(QString::fromUtf8("%1 bejegyzést a telefonon töröltél: nem hozom vissza, a TickTickben megmarad.").arg(m_changes.deleted));
+        sendCompletions();
         return;
     }
     m_current = m_queue.takeFirst();
@@ -243,7 +360,8 @@ void SyncController::onProjectDataReply()
         return;
     }
     const NotebookId notes = m_store.notesFolderId();
-    int ok = 0, noteCount = 0, moved = 0;
+    int ok = 0, noteCount = 0;
+    const int movedBefore = m_changes.moved;
     for (int i = 0; i < tasks.size(); ++i) {
         TtTask t = tasks.at(i);
         if (t.projectId.isEmpty())
@@ -252,7 +370,7 @@ void SyncController::onProjectDataReply()
         const bool isNote = m_current.isNote || t.isNote;
         if (isNote)
             ++noteCount;
-        if (m_store.upsert(t, m_current, isNote ? notes : folder, &moved, &log))
+        if (m_store.upsert(t, m_current, isNote ? notes : folder, &m_changes, &log))
             ++ok;
         else
             ++m_errors;
@@ -266,6 +384,7 @@ void SyncController::onProjectDataReply()
     QString line = QString("%1: %2/%3 bejegyzés").arg(m_current.name).arg(ok).arg(tasks.size());
     if (noteCount)
         line += QString(", ebből %1 jegyzet").arg(noteCount);
+    const int moved = m_changes.moved - movedBefore;
     if (moved)
         line += QString(", áthelyezve: %1").arg(moved);
     if (cleaned)
@@ -274,11 +393,49 @@ void SyncController::onProjectDataReply()
     fetchNextProject();
 }
 
+void SyncController::sendCompletions()
+{
+    const int n = m_changes.completions.size();
+    const bool allowed = writeBack() && (n <= kMaxUnapproved || n <= m_approved);
+    m_pending = writeBack() && !allowed ? n : 0;
+    emit writeBackChanged();
+    if (!n || !allowed) {
+        if (m_pending)
+            append(QString::fromUtf8("%1 kipipált feladat vár: ez sok, ezért csak a jóváhagyásod után küldöm el.").arg(n));
+        else if (n)
+            append(QString::fromUtf8("%1 kipipált feladat vár: a visszaírás ki van kapcsolva.").arg(n));
+        finish(m_errors == 0);
+        return;
+    }
+    append(QString::fromUtf8("%1 kipipálás küldése a TickTickbe...").arg(n));
+    QFutureWatcher<QStringList> *w = new QFutureWatcher<QStringList>(this);
+    connect(w, SIGNAL(finished()), this, SLOT(onCompletionsSent()));
+    w->setFuture(QtConcurrent::run(runCompletions, m_changes.completions, m_settings.value("token").toString().toLatin1()));
+}
+
+void SyncController::onCompletionsSent()
+{
+    QFutureWatcher<QStringList> *w = static_cast<QFutureWatcher<QStringList> *>(sender());
+    w->deleteLater();
+    const QStringList messages = w->result();
+    for (int i = 0; i < messages.size() && i < m_changes.completions.size(); ++i) {
+        const TtCompletion &c = m_changes.completions.at(i);
+        if (messages.at(i).isEmpty()) {
+            m_store.completionSent(c.taskId);
+            append(QString::fromUtf8("Kész a TickTickben is: ") + c.title);
+        } else {
+            append(QString::fromUtf8("Nem küldtem el (%1): %2").arg(messages.at(i), c.title));
+        }
+    }
+    finish(m_errors == 0);
+}
+
 void SyncController::finish(bool ok)
 {
+    m_approved = 0;
     if (ok) {
         m_settings.setValue("lastSync", QDateTime::currentDateTime().toString("yyyy.MM.dd hh:mm"));
-        append(QString("Kész: %1 bejegyzés frissítve.").arg(m_written));
+        append(QString("Kész: %1 bejegyzés ellenőrizve.").arg(m_written));
     } else {
         append(QString("Befejezve hibákkal (%1).").arg(m_errors));
     }

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# SyncBerry (TickTick -> BB10 Remember). Built in CI with ghcr.io/xiazy/blackberry10-toolchain (bb10-build).
+# SyncBerry (TickTick <-> BB10 Remember). Built in CI with ghcr.io/xiazy/blackberry10-toolchain (bb10-build).
 cmake_minimum_required(VERSION 3.20)
 project(syncberry LANGUAGES C CXX)
 set(CMAKE_C_STANDARD 99)
@@ -21,7 +21,7 @@ add_library(mbedtls_bundled STATIC ${MBEDTLS_SOURCES})
 target_include_directories(mbedtls_bundled PUBLIC "${MBEDTLS_DIR}/include" PRIVATE "${MBEDTLS_DIR}/library")
 
 qt4_wrap_cpp(MOC_SOURCES src/SyncController.h)
-add_executable(syncberry src/main.cpp src/SyncController.cpp src/RememberStore.cpp src/TickTickParse.cpp src/TlsHttp.cpp ${MOC_SOURCES})
+add_executable(syncberry src/main.cpp src/SyncController.cpp src/RememberStore.cpp src/TickTickParse.cpp src/TickTickWrite.cpp src/TlsHttp.cpp ${MOC_SOURCES})
 target_include_directories(syncberry PRIVATE src)
 target_link_libraries(syncberry PRIVATE
     bbcascades bbpim bbsystem bbdata bb QtDeclarative QtScript QtSvg QtSql QtXmlPatterns QtGui QtNetwork mbedtls_bundled socket QtCore)
