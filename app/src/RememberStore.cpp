@@ -209,6 +209,83 @@ NotebookEntry RememberStore::findMoved(const QVariantMap &base)
     return NotebookEntry();
 }
 
+// The line entryText() ends a note with.
+static QString withoutFooter(const QString &text)
+{
+    const int at = text.lastIndexOf(QString::fromUtf8("\xE2\x80\x94 TickTick: "));
+    return at >= 0 && text.indexOf('\n', at) < 0 ? text.left(at) : text;
+}
+
+static QString cleaned(QString text)
+{
+    text.replace(QChar(0x00A0), QLatin1Char(' '));
+    text.replace(QChar(0x2028), QLatin1Char('\n')).replace(QChar(0x2029), QLatin1Char('\n'));
+    text.replace("\r\n", "\n");
+    while (!text.isEmpty() && text.at(text.size() - 1).isSpace())
+        text.chop(1);
+    return text;
+}
+
+QStringList RememberStore::collectEdit(const EntryData &phone, const EntryData &last, const TtTask &task,
+                                       bool isNote, TtChange *c) const
+{
+    QStringList refused;
+    const bool title = phone.title.simplified() != last.title.simplified();
+    const bool due = !isNote && ttFormatDate(phone.due) != ttFormatDate(last.due);
+    bool body = false, tags = false;
+    QString newBody;
+    QStringList newTags;
+    if (phone.text.simplified() != last.text.simplified()) {
+        QString text = cleaned(isNote ? withoutFooter(phone.text) : phone.text), ignored;
+        QStringList ownTags;
+        ttSplitTags(task.text, &ignored, &ownTags);
+        if (ownTags.isEmpty()) {
+            ttSplitTags(text, &newBody, &newTags);
+        } else {
+            // The text itself ends with a line of #words: only cut off exactly the line SyncBerry added.
+            const QString added = "#" + task.tags.join(" #");
+            newBody = text;
+            newTags = task.tags;
+            if (!task.tags.isEmpty() && text.endsWith(added))
+                newBody = cleaned(text.left(text.size() - added.size()));
+            else if (!task.tags.isEmpty())
+                refused << QString::fromUtf8("szöveg");
+        }
+        body = newBody.simplified() != task.text.simplified();
+        tags = newTags.join(" ") != task.tags.join(" ");
+        // All line breaks gone means that Remember changed the text, not the user.
+        const bool flattened = task.text.count('\n') > 1 && !newBody.isEmpty() && !newBody.contains('\n');
+        if (refused.isEmpty() && body && (!task.textEditable || flattened))
+            refused << QString::fromUtf8("szöveg");
+        else if (tags && !m_writable.contains("tags"))
+            refused << QString::fromUtf8("címke");
+        if (!refused.isEmpty())
+            body = tags = false;
+    }
+    if (title && phone.title.simplified().isEmpty())
+        refused << QString::fromUtf8("cím");
+    if (due && (task.repeating || (!phone.due.isValid() && !m_writable.contains("cleardue"))))
+        refused << QString::fromUtf8("határidő");
+    if (!m_writable.contains("edit") || (task.hasItems && !m_writable.contains("checklist")))
+        return QStringList(QString::fromUtf8("szerkesztés"));
+
+    c->setTitle = title && !phone.title.simplified().isEmpty();
+    c->title = phone.title.simplified();
+    c->setText = body;
+    c->text = newBody;
+    c->setDue = due && !refused.contains(QString::fromUtf8("határidő"));
+    c->due = phone.due;
+    c->setTags = tags;
+    for (int i = 0; i < newTags.size(); ++i) {
+        const int known = task.tags.indexOf(newTags.at(i));
+        c->tags << (known >= 0 ? task.rawTags.at(known) : newTags.at(i));
+    }
+    c->phoneTitle = phone.title;
+    c->phoneText = phone.text;
+    c->phoneDue = phone.due;
+    return refused;
+}
+
 bool RememberStore::saveCopy(const EntryData &phone, bool isNote, const NotebookId &folder, QString *log)
 {
     EntryData copy = phone;
@@ -259,15 +336,21 @@ bool RememberStore::upsert(const TtTask &task, const TtProject &project,
         const bool edited = !sameContent(phone, last);
         const bool ticked = !isNote && phone.completed && !last.completed;
         if (known.value("tt").toString() == fingerprint) {
-            if (edited)
-                ++changes->edited;
-            if (ticked && !task.completed) {
-                TtCompletion c;
+            TtChange c;
+            if (edited) {
+                const QStringList refused = collectEdit(phone, last, task, isNote, &c);
+                if (!refused.isEmpty()) {
+                    ++changes->kept;
+                    *log += QString::fromUtf8("Csak a telefonon marad (%1): %2\n").arg(refused.join(", "), phone.title);
+                }
+            }
+            c.complete = ticked && !task.completed;
+            if (c.isEdit() || c.complete) {
                 c.taskId = task.id;
                 c.projectId = task.projectId;
-                c.title = task.title;
+                c.label = task.title;
                 c.expected = fingerprint;
-                changes->completions << c;
+                changes->toSend << c;
             }
             if (!misplaced)
                 return true;
@@ -433,6 +516,18 @@ int RememberStore::completeMissing(const QSet<QString> &fetchedProjects, const Q
         completionSent(keys.at(i));
     }
     return count;
+}
+
+void RememberStore::editSent(const TtChange &c, const QString &fingerprint)
+{
+    EntryData d = dataOf(base(c.taskId));
+    if (c.setTitle)
+        d.title = c.phoneTitle;
+    if (c.setText || c.setTags)
+        d.text = c.phoneText;
+    if (c.setDue)
+        d.due = c.phoneDue;
+    saveBase(c.taskId, d, fingerprint);
 }
 
 void RememberStore::completionSent(const QString &taskId)

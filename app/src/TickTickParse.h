@@ -26,7 +26,11 @@ struct TtTask {
     bool isNote;       // kind == "NOTE"; notes can also live in ordinary task lists
     QStringList tags;  // as shown on the phone (spaces become '_')
     bool repeating;
-    TtTask() : completed(false), isNote(false), repeating(false) {}
+    // For writing back:
+    QStringList rawTags; // the tags as TickTick stores them, in the order of tags
+    bool textEditable;   // the text is exactly the "content" field
+    bool hasItems;       // checklist
+    TtTask() : completed(false), isNote(false), repeating(false), textEditable(false), hasItems(false) {}
 };
 
 // TickTick dates look like "2019-11-13T03:00:00+0000". Returns local time, invalid on error.
@@ -42,5 +46,9 @@ QString ttFingerprint(const TtTask &task);
 QString ttFormatDate(const QDateTime &dt);
 // Compact JSON. Whole numbers are always written without a fraction or exponent.
 QByteArray ttToJson(const QVariant &v);
+
+// Splits "text\n\n#tag1 #tag2" into text and tags (without '#'). Only a last
+// line made up entirely of #words counts as tags.
+void ttSplitTags(const QString &text, QString *body, QStringList *tags);
 
 #endif

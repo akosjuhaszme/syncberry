@@ -40,26 +40,178 @@ static bool getTask(TtTransport *http, const QString &projectId, const QString &
     return false;
 }
 
-QString ttComplete(TtTransport *http, const TtCompletion &c)
+static bool isEmptyValue(const QVariant &v)
 {
-    QVariantMap raw;
-    QString message;
-    if (!getTask(http, c.projectId, c.taskId, &raw, &message))
-        return message;
-    const TtTask before = ttParseTask(raw);
-    if (raw.value("status").toInt() != 0 || ttFingerprint(before) != c.expected)
-        return QString::fromUtf8("közben változott a TickTickben");
-    if (before.repeating)
-        return QString::fromUtf8("ismétlődő feladat, ezt a TickTickben pipáld ki");
+    if (!v.isValid() || v.toString() == QLatin1String("0") || v.toString() == QLatin1String("false"))
+        return true;
+    if (v.type() == QVariant::List)
+        return v.toList().isEmpty();
+    if (v.type() == QVariant::Map)
+        return v.toMap().isEmpty();
+    return v.toString().isEmpty();
+}
 
+// Comparable form of a field: dates by instant, checklist items without server-side ids.
+static QByteArray normalized(const QString &key, const QVariant &v)
+{
+    if (isEmptyValue(v))
+        return QByteArray();
+    if (key.endsWith("Date"))
+        return ttFormatDate(ttParseDate(v.toString())).toLatin1();
+    if (key == QLatin1String("items")) {
+        QByteArray out;
+        const QVariantList items = v.toList();
+        for (int i = 0; i < items.size(); ++i) {
+            const QVariantMap it = items.at(i).toMap();
+            out += ttToJson(it.value("title")) + (it.value("status").toInt() ? "1" : "0");
+        }
+        return out;
+    }
+    if (key == QLatin1String("tags")) {
+        QStringList tags = v.toStringList();
+        for (int i = 0; i < tags.size(); ++i)
+            tags[i] = tags.at(i).toLower(); // TickTick may change the case
+        tags.sort();
+        return tags.join("\n").toUtf8();
+    }
+    return ttToJson(v);
+}
+
+// Fields the server maintains itself.
+static bool isServerField(const QString &key)
+{
+    static const char *const names[] = { "etag", "modifiedTime", "createdTime", "completedTime",
+                                         "focusSummaries", "creator", "deleted", "isFloating" };
+    for (size_t i = 0; i < sizeof names / sizeof names[0]; ++i)
+        if (key == QLatin1String(names[i]))
+            return true;
+    return false;
+}
+
+// Names of the fields in which `after` differs from `wanted` (the position in the list aside).
+static QStringList differences(const QVariantMap &wanted, const QVariantMap &after)
+{
+    QStringList out;
+    for (QVariantMap::const_iterator it = wanted.constBegin(); it != wanted.constEnd(); ++it)
+        if (!isServerField(it.key()) && it.key() != QLatin1String("sortOrder")
+                && normalized(it.key(), it.value()) != normalized(it.key(), after.value(it.key())))
+            out << it.key();
+    return out;
+}
+
+static void applyDue(QVariantMap *raw, const QDateTime &due)
+{
+    if (!due.isValid()) {
+        raw->insert("dueDate", QVariant());
+        raw->insert("startDate", QVariant());
+        raw->insert("reminders", QVariantList()); // meaningless without a date
+        return;
+    }
+    const QDateTime oldDue = ttParseDate(raw->value("dueDate").toString());
+    const QDateTime oldStart = ttParseDate(raw->value("startDate").toString());
+    // Keep the length of a task that has a start date too.
+    if (oldStart.isValid() && oldDue.isValid())
+        raw->insert("startDate", ttFormatDate(due.addSecs(oldDue.secsTo(oldStart))));
+    else
+        raw->insert("startDate", ttFormatDate(due));
+    raw->insert("dueDate", ttFormatDate(due));
+    // An all-day task stays all-day while only its day changes.
+    if (!oldDue.isValid())
+        raw->insert("isAllDay", due.time() == QTime(0, 0));
+    else if (raw->value("isAllDay").toBool() && due.time() != oldDue.time())
+        raw->insert("isAllDay", false);
+}
+
+static QVariantList toList(const QStringList &l)
+{
+    QVariantList out;
+    for (int i = 0; i < l.size(); ++i)
+        out << l.at(i);
+    return out;
+}
+
+static void editTask(TtTransport *http, const TtChange &c, const QVariantMap &raw, TtWriteResult *r)
+{
+    // Send the whole task back, so nothing is lost if TickTick replaces it.
+    QVariantMap wanted;
+    for (QVariantMap::const_iterator it = raw.constBegin(); it != raw.constEnd(); ++it)
+        if (it.value().isValid() && !isServerField(it.key()))
+            wanted.insert(it.key(), it.value());
+    QStringList requested;
+    if (c.setTitle) {
+        wanted.insert("title", c.title);
+        requested << "title";
+    }
+    if (c.setText) {
+        wanted.insert("content", c.text);
+        requested << "content";
+    }
+    if (c.setTags) {
+        wanted.insert("tags", toList(c.tags));
+        requested << "tags";
+    }
+    if (c.setDue) {
+        applyDue(&wanted, c.due);
+        requested << "dueDate" << "startDate" << "isAllDay" << "reminders";
+    }
+    QByteArray body;
+    QString error;
+    const int status = http->request("POST", "/task/" + QString::fromLatin1(QUrl::toPercentEncoding(c.taskId)),
+                                     ttToJson(wanted), &body, &error);
+    if (!ok(status)) {
+        r->message = httpError("a TickTick nem fogadta el", status, error);
+        return;
+    }
+    QVariantMap after;
+    if (!getTask(http, c.projectId, c.taskId, &after, &r->message))
+        return;
+    r->fingerprint = ttFingerprint(ttParseTask(after));
+    const QStringList diff = differences(wanted, after);
+    for (int i = 0; i < diff.size(); ++i)
+        r->damaged = r->damaged || !requested.contains(diff.at(i));
+    if (r->damaged)
+        r->message = QString::fromUtf8("a TickTickben más is megváltozott: ") + diff.join(", ");
+    else if (!diff.isEmpty())
+        r->message = QString::fromUtf8("a TickTick nem vette át: ") + diff.join(", ");
+    else
+        r->edited = true;
+}
+
+TtWriteResult ttWriteChange(TtTransport *http, const TtChange &c)
+{
+    TtWriteResult r;
+    QVariantMap raw;
+    if (!getTask(http, c.projectId, c.taskId, &raw, &r.message))
+        return r;
+    const TtTask before = ttParseTask(raw);
+    if (raw.value("status").toInt() != 0 || ttFingerprint(before) != c.expected) {
+        r.message = QString::fromUtf8("közben változott a TickTickben");
+        return r;
+    }
+    if (c.isEdit()) {
+        editTask(http, c, raw, &r);
+        if (!r.edited)
+            return r;
+    }
+    if (!c.complete)
+        return r;
+    if (before.repeating) {
+        r.message = QString::fromUtf8("ismétlődő feladat, ezt a TickTickben pipáld ki");
+        return r;
+    }
     QByteArray body;
     QString error;
     const int status = http->request("POST", taskPath(c.projectId, c.taskId) + "/complete", QByteArray(), &body, &error);
-    if (!ok(status))
-        return httpError("a TickTick nem fogadta el", status, error);
-    if (!getTask(http, c.projectId, c.taskId, &raw, &message))
-        return message;
-    return ttParseTask(raw).completed ? QString() : QString::fromUtf8("a TickTick szerint még nyitott");
+    if (!ok(status)) {
+        r.message = httpError("a TickTick nem fogadta el a kipipálást", status, error);
+        return r;
+    }
+    if (!getTask(http, c.projectId, c.taskId, &raw, &r.message))
+        return r;
+    r.completed = ttParseTask(raw).completed;
+    if (!r.completed)
+        r.message = QString::fromUtf8("a TickTick szerint még nyitott");
+    return r;
 }
 
 static bool step(QStringList *log, const char *name, bool good, const QString &detail)
@@ -69,32 +221,109 @@ static bool step(QStringList *log, const char *name, bool good, const QString &d
     return good;
 }
 
-bool ttWriteSelfTest(TtTransport *http, QStringList *log)
+// A throwaway task of the self-test.
+struct TestTask {
+    QString id, projectId, fingerprint;
+};
+
+static bool createTestTask(TtTransport *http, QVariantMap raw, TestTask *t, QStringList *log)
 {
-    QVariantMap raw;
     raw.insert("title", QString::fromUtf8("SyncBerry próba (törölhető)"));
+    raw.insert("priority", 3);
     QByteArray body;
     QString error;
     const int status = http->request("POST", "/task", ttToJson(raw), &body, &error);
     const QVariantMap created = ok(status) ? parseMap(body) : QVariantMap();
-    TtCompletion c;
-    c.taskId = created.value("id").toString();
-    c.projectId = created.value("projectId").toString();
-    if (!step(log, "létrehozás", !c.taskId.isEmpty(), httpError("nem jött létre", status, error)))
-        return false;
-
+    t->id = created.value("id").toString();
+    t->projectId = created.value("projectId").toString();
+    if (t->id.isEmpty())
+        return step(log, "létrehozás", false, httpError("nem jött létre", status, error));
     QVariantMap now;
     QString message;
-    bool good = getTask(http, c.projectId, c.taskId, &now, &message);
-    if (good) {
-        c.expected = ttFingerprint(ttParseTask(now));
-        message = ttComplete(http, c);
-        good = message.isEmpty();
+    if (getTask(http, t->projectId, t->id, &now, &message)) {
+        t->fingerprint = ttFingerprint(ttParseTask(now));
+        const QStringList diff = differences(raw, now);
+        if (!diff.isEmpty()) // not our problem, but worth knowing
+            *log << QString::fromUtf8("Írási próba: létrehozáskor kimaradt: ") + diff.join(", ");
     }
-    step(log, "kipipálás", good, message);
+    return true;
+}
 
-    // Only ever deletes the task created above.
-    const int deleted = http->request("DELETE", taskPath(c.projectId, c.taskId), QByteArray(), &body, &error);
-    step(log, "próbafeladat törlése", ok(deleted), httpError("töröld kézzel", deleted, error));
-    return good;
+static bool tryChange(TtTransport *http, TestTask *t, TtChange c, const char *name, QStringList *log)
+{
+    c.taskId = t->id;
+    c.projectId = t->projectId;
+    c.expected = t->fingerprint;
+    const TtWriteResult r = ttWriteChange(http, c);
+    if (!r.fingerprint.isEmpty())
+        t->fingerprint = r.fingerprint;
+    return step(log, name, r.message.isEmpty(), r.message);
+}
+
+// Only ever called with a task the self-test created.
+static void deleteTestTask(TtTransport *http, const TestTask &t, QStringList *log)
+{
+    QByteArray body;
+    QString error;
+    const int status = http->request("DELETE", taskPath(t.projectId, t.id), QByteArray(), &body, &error);
+    step(log, "próbafeladat törlése", ok(status), httpError("töröld kézzel", status, error));
+}
+
+QStringList ttWriteSelfTest(TtTransport *http, QStringList *log)
+{
+    QStringList works;
+    const QDateTime due(QDate::currentDate().addDays(2), QTime(10, 0));
+
+    // Every kind of field a careless update could wipe.
+    QVariantMap raw;
+    raw.insert("content", QString::fromUtf8("árvíztűrő \"szöveg\"\n2. sor"));
+    raw.insert("tags", QVariantList() << "syncberry");
+    raw.insert("startDate", ttFormatDate(due));
+    raw.insert("dueDate", ttFormatDate(due));
+    raw.insert("reminders", QVariantList() << "TRIGGER:PT0S");
+    TestTask task;
+    if (!createTestTask(http, raw, &task, log))
+        return works;
+    TtChange edit;
+    edit.setTitle = edit.setText = edit.setDue = true;
+    edit.title = QString::fromUtf8("SyncBerry próba 2 (törölhető)");
+    edit.text = QString::fromUtf8("átírt szöveg\n\n3. sor");
+    edit.due = due.addDays(1);
+    if (tryChange(http, &task, edit, "szerkesztés", log)) {
+        works << "edit";
+        TtChange tags;
+        tags.setTags = true;
+        tags.tags << "syncberry" << "syncberry2";
+        if (tryChange(http, &task, tags, "címke", log))
+            works << "tags";
+        TtChange undated;
+        undated.setDue = true;
+        if (tryChange(http, &task, undated, "határidő törlése", log))
+            works << "cleardue";
+    }
+    TtChange done;
+    done.complete = true;
+    if (tryChange(http, &task, done, "kipipálás", log))
+        works << "complete";
+    deleteTestTask(http, task, log);
+
+    if (works.contains("edit")) {
+        QVariantMap a, b, list;
+        a.insert("title", "egyik");
+        a.insert("status", 1);
+        b.insert("title", QString::fromUtf8("másik"));
+        b.insert("status", 0);
+        list.insert("desc", QString::fromUtf8("leírás"));
+        list.insert("items", QVariantList() << a << b);
+        TestTask checklist;
+        if (createTestTask(http, list, &checklist, log)) {
+            TtChange rename;
+            rename.setTitle = true;
+            rename.title = edit.title;
+            if (tryChange(http, &checklist, rename, "ellenőrzőlista", log))
+                works << "checklist";
+            deleteTestTask(http, checklist, log);
+        }
+    }
+    return works;
 }
