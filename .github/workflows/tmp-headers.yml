@@ -1,0 +1,24 @@
+name: tmp-headers
+on:
+  push:
+    branches: [claude/project-thread-gi6n5v]
+permissions:
+  contents: read
+jobs:
+  h:
+    runs-on: ubuntu-24.04
+    container: ghcr.io/xiazy/blackberry10-toolchain@sha256:60ce49510a37ed92368cca010bbaabf97b12d209b9fab179e8491b266bb2578f
+    steps:
+      - run: |
+          set +e
+          L=/opt/bb10-sdk/target/qnx6/armle-v7/usr/lib/libbbpim.so
+          B=/opt/bb10-toolchain/bin/arm-unknown-nto-qnx6.5.0eabi
+          ls -laL $L
+          $B-nm $L > /tmp/all; wc -l /tmp/all
+          echo "##TAGSYMS"; grep -E '10tagservice|3bb3tag|N2bb3tag|NK2bb3tag' /tmp/all | awk '{print $1,$2,$3}' | c++filt | sort -k3 -u | cut -c1-220
+          echo "##STR"; grep -aoE '[ -~]{4,}' $L > /tmp/str; wc -l /tmp/str
+          grep -n -iE 'tag' /tmp/str | grep -v '_Z' | head -60
+          echo "##PATHS"; grep -iE '^/|pps|sqlite|\.db|select |insert |notebook.*(srv|service|ipc)' /tmp/str | grep -v '_Z\|/var/build' | sort -u | head -120
+          echo "##NBTAG"; grep -iE 'notebook' /tmp/all | c++filt | grep -iE 'tag|serializ|json|toMap|fromMap|Private::' | awk '{$1="";print}' | sort -u | cut -c1-200 | head -150
+          echo "##STRNB"; grep -v '_Z' /tmp/str | grep -iE 'notebook|remember|entry' | grep -v '^N2\|build' | sort -u | head -150
+          echo "##VT"; $B-objdump -h $L | head -60
