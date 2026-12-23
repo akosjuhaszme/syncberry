@@ -1,14 +1,27 @@
 # SPDX-License-Identifier: MIT
 # SyncBerry (TickTick -> BB10 Remember). Built in CI with ghcr.io/xiazy/blackberry10-toolchain (bb10-build).
 cmake_minimum_required(VERSION 3.20)
-project(syncberry LANGUAGES CXX)
+project(syncberry LANGUAGES C CXX)
+set(CMAKE_C_STANDARD 99)
+set(CMAKE_C_EXTENSIONS ON)
 set(CMAKE_CXX_STANDARD 11)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/arm/o.le-v7-g")
 include(BB10Qt4)
+
+# Mbed TLS (Apache-2.0), checked out by CI into 3rdparty/mbedtls (pinned tag).
+# BB10's system TLS cannot talk to many current servers; this gives TLS 1.2 + 1.3.
+set(MBEDTLS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/3rdparty/mbedtls")
+if(NOT EXISTS "${MBEDTLS_DIR}/library/ssl_tls.c")
+    message(FATAL_ERROR "Mbed TLS missing: clone Mbed-TLS/mbedtls v3.6.8 into app/3rdparty/mbedtls")
+endif()
+file(GLOB MBEDTLS_SOURCES "${MBEDTLS_DIR}/library/*.c")
+add_library(mbedtls_bundled STATIC ${MBEDTLS_SOURCES})
+target_include_directories(mbedtls_bundled PUBLIC "${MBEDTLS_DIR}/include" PRIVATE "${MBEDTLS_DIR}/library")
+
 qt4_wrap_cpp(MOC_SOURCES src/SyncController.h)
-add_executable(syncberry src/main.cpp src/SyncController.cpp src/RememberStore.cpp src/TickTickParse.cpp ${MOC_SOURCES})
+add_executable(syncberry src/main.cpp src/SyncController.cpp src/RememberStore.cpp src/TickTickParse.cpp src/TlsHttp.cpp ${MOC_SOURCES})
 target_include_directories(syncberry PRIVATE src)
 target_link_libraries(syncberry PRIVATE
-    bbcascades bbpim bbsystem bbdata bb QtDeclarative QtScript QtSvg QtSql QtXmlPatterns QtGui QtNetwork socket QtCore)
+    bbcascades bbpim bbsystem bbdata bb QtDeclarative QtScript QtSvg QtSql QtXmlPatterns QtGui QtNetwork mbedtls_bundled socket QtCore)

@@ -14,6 +14,16 @@ jobs:
     container: ghcr.io/xiazy/blackberry10-toolchain@sha256:60ce49510a37ed92368cca010bbaabf97b12d209b9fab179e8491b266bb2578f
     steps:
       - uses: actions/checkout@v4
+      - name: Fetch Mbed TLS (Apache-2.0, pinned)
+        uses: actions/checkout@v4
+        with:
+          repository: Mbed-TLS/mbedtls
+          ref: v3.6.8
+          path: app/3rdparty/mbedtls
+          submodules: false
+          persist-credentials: false
+      - name: Bundle third-party license
+        run: mkdir -p app/assets/licenses && cp app/3rdparty/mbedtls/LICENSE app/assets/licenses/mbedtls-LICENSE.txt
       - name: Build unsigned dev .bar
         env:
           BB10_CONFIGURATION: Device-CMake

@@ -2,39 +2,43 @@
 #include "SyncController.h"
 
 #include <QDateTime>
-#include <QtNetwork/QNetworkAccessManager>
-#include <QtNetwork/QNetworkReply>
-#include <QtNetwork/QNetworkRequest>
-#include <QtNetwork/QSslCertificate>
-#include <QtNetwork/QSslError>
-#include <QtNetwork/QSslSocket>
 #include <QFile>
 #include <QUrl>
+#include <QtCore/QtConcurrentRun>
 #include <bb/data/JsonDataAccess>
 #include <bb/system/Clipboard>
 
 using namespace bb::pim::notebook;
 
-static const char *kApiBase = "https://api.ticktick.com/open/v1";
+static const char *kApiHost = "api.ticktick.com";
+static const char *kApiBase = "/open/v1";
+static const char *kCaFile = "app/native/assets/cacert.pem";
+
+// Runs on a worker thread. BB10's own TLS stack (Qt 4 + system OpenSSL) fails the
+// handshake with api.ticktick.com, so the bundled Mbed TLS is used instead.
+static TlsHttpResult runGet(const QString &path, const QByteArray &token)
+{
+    std::vector<std::string> headers;
+    headers.push_back("Authorization: Bearer " + std::string(token.constData(), token.size()));
+    headers.push_back("Accept: application/json");
+    headers.push_back("User-Agent: SyncBerry/0.1 (BlackBerry 10)");
+    return tlsHttpGet(kApiHost, std::string((QString::fromLatin1(kApiBase) + path).toUtf8().constData()), headers, kCaFile, 30000);
+}
 
 SyncController::SyncController(QObject *parent)
     : QObject(parent),
-      m_net(new QNetworkAccessManager(this)),
+      m_tlsReady(tlsHttpGlobalInit()),
+      m_tlsLogged(false),
       m_service(new NotebookService(this)),
       m_store(m_service),
       m_busy(false),
       m_written(0),
       m_errors(0)
 {
-    // BB10 10.3.3's CA store is from ~2017 and lacks newer roots (ISRG Root X1,
-    // DigiCert G2/G3, ...). Add Mozilla's current root list from the .bar assets.
-    const QList<QSslCertificate> roots =
-        QSslCertificate::fromPath(QString::fromLatin1("app/native/assets/cacert.pem"), QSsl::Pem);
-    if (!roots.isEmpty())
-        QSslSocket::addDefaultCaCertificates(roots);
-    append(QString::fromUtf8("Tanúsítványok: %1 beépített gyökér betöltve.").arg(roots.size()));
-    connect(m_net, SIGNAL(sslErrors(QNetworkReply*, const QList<QSslError>&)),
-            this, SLOT(onSslErrors(QNetworkReply*, const QList<QSslError>&)));
+    if (!m_tlsReady)
+        append(QString::fromUtf8("Hiba: a TLS könyvtár nem indult el."));
+    else if (!QFile::exists(QString::fromLatin1(kCaFile)))
+        append(QString::fromUtf8("Hiba: hiányzik a tanúsítványfájl."));
 
     append(hasToken() ? "Token beállítva. Nyomd meg a Szinkron gombot."
                       : "Add meg a TickTick API tokent (TickTick web: Beállítások > Fiók > API Token).");
@@ -95,44 +99,29 @@ void SyncController::copyLog()
     append("Napló a vágólapon.");
 }
 
-void SyncController::onSslErrors(QNetworkReply *reply, const QList<QSslError> &errors)
+void SyncController::get(const QString &path, const char *slot)
 {
-    // Do not ignore: only log, so a failed handshake can be diagnosed from the phone.
-    Q_UNUSED(reply);
-    for (int i = 0; i < errors.size(); ++i) {
-        const QSslError &e = errors.at(i);
-        QString line = QString::fromUtf8("SSL hiba: ") + e.errorString();
-        if (!e.certificate().isNull())
-            line += QString::fromUtf8(" | tanúsítvány: ")
-                    + e.certificate().subjectInfo(QSslCertificate::CommonName)
-                    + QString::fromUtf8(" | kiadó: ")
-                    + e.certificate().issuerInfo(QSslCertificate::CommonName)
-                    + " / " + e.certificate().issuerInfo(QSslCertificate::Organization);
-        append(line);
+    QFutureWatcher<TlsHttpResult> *w = new QFutureWatcher<TlsHttpResult>(this);
+    connect(w, SIGNAL(finished()), this, slot);
+    w->setFuture(QtConcurrent::run(runGet, path, m_settings.value("token").toString().toLatin1()));
+}
+
+bool SyncController::checkReply(QObject *watcher, QByteArray *body)
+{
+    QFutureWatcher<TlsHttpResult> *w = static_cast<QFutureWatcher<TlsHttpResult> *>(watcher);
+    w->deleteLater();
+    const TlsHttpResult r = w->result();
+    *body = QByteArray(r.body.data(), int(r.body.size()));
+    if (!r.tlsInfo.empty() && !m_tlsLogged) {
+        append(QString::fromUtf8("Kapcsolat: ") + QString::fromUtf8(r.tlsInfo.c_str()));
+        m_tlsLogged = true;
     }
-}
-
-QNetworkReply *SyncController::get(const QString &path)
-{
-    QNetworkRequest req(QUrl(QString::fromLatin1(kApiBase) + path));
-    req.setRawHeader("Authorization", "Bearer " + m_settings.value("token").toString().toLatin1());
-    req.setRawHeader("Accept", "application/json");
-    req.setRawHeader("User-Agent", "SyncBerry/0.1 (BlackBerry 10)");
-    return m_net->get(req);
-}
-
-bool SyncController::checkReply(QNetworkReply *reply, QByteArray *body)
-{
-    *body = reply->readAll();
-    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-    if (reply->error() != QNetworkReply::NoError || status != 200) {
-        append(QString("HTTP %1, hiba: %2 %3").arg(status).arg(int(reply->error())).arg(reply->errorString()));
+    if (!r.error.empty() || r.status != 200) {
+        append(QString("HTTP %1, hiba: %2").arg(r.status).arg(QString::fromUtf8(r.error.c_str())));
         if (!body->isEmpty())
-            append("Válasz: " + QString::fromUtf8(body->left(300)));
-        if (reply->error() == QNetworkReply::SslHandshakeFailedError)
-            append(QString::fromUtf8("Ha fent nincs \"SSL hiba\" sor, a szerver a telefon TLS verzióját/titkosítását utasítja el."));
-        if (status == 401)
-            append("A token érvénytelen vagy lejárt: adj meg újat.");
+            append(QString::fromUtf8("Válasz: ") + QString::fromUtf8(body->left(300)));
+        if (r.status == 401)
+            append(QString::fromUtf8("A token érvénytelen vagy lejárt: adj meg újat."));
         return false;
     }
     return true;
@@ -162,17 +151,15 @@ void SyncController::syncNow()
             append(log.trimmed());
     }
 
+    m_tlsLogged = false;
     append("Listák lekérése...");
-    QNetworkReply *reply = get("/project");
-    connect(reply, SIGNAL(finished()), this, SLOT(onProjectsReply()));
+    get("/project", SLOT(onProjectsReply()));
 }
 
 void SyncController::onProjectsReply()
 {
-    QNetworkReply *reply = qobject_cast<QNetworkReply *>(sender());
-    reply->deleteLater();
     QByteArray body;
-    if (!checkReply(reply, &body)) {
+    if (!checkReply(sender(), &body)) {
         finish(false);
         return;
     }
@@ -211,16 +198,14 @@ void SyncController::fetchNextProject()
         return;
     }
     m_current = m_queue.takeFirst();
-    QNetworkReply *reply = get("/project/" + QString::fromLatin1(QUrl::toPercentEncoding(m_current.id)) + "/data");
-    connect(reply, SIGNAL(finished()), this, SLOT(onProjectDataReply()));
+    get("/project/" + QString::fromLatin1(QUrl::toPercentEncoding(m_current.id)) + "/data",
+        SLOT(onProjectDataReply()));
 }
 
 void SyncController::onProjectDataReply()
 {
-    QNetworkReply *reply = qobject_cast<QNetworkReply *>(sender());
-    reply->deleteLater();
     QByteArray body;
-    if (!checkReply(reply, &body)) {
+    if (!checkReply(sender(), &body)) {
         append("Kihagyva: " + m_current.name);
         ++m_errors;
         fetchNextProject();
