@@ -4,17 +4,15 @@
 
 #include "RememberStore.h"
 #include "TickTickParse.h"
+#include "TlsHttp.h"
 
 #include <QList>
-#include <QtNetwork/QSslError>
+#include <QtCore/QFutureWatcher>
 #include <QObject>
 #include <QSet>
 #include <QTimer>
 #include <QSettings>
 #include <QString>
-
-class QNetworkAccessManager;
-class QNetworkReply;
 
 // QML-facing controller: token setting, one-way TickTick -> Remember sync, log.
 class SyncController : public QObject
@@ -46,16 +44,16 @@ private slots:
     void onProjectsReply();
     void onProjectDataReply();
     void onAutoSync();
-    void onSslErrors(QNetworkReply *reply, const QList<QSslError> &errors);
 
 private:
-    QNetworkReply *get(const QString &path);
+    void get(const QString &path, const char *slot);
     void fetchNextProject();
     void finish(bool ok);
     void append(const QString &line);
-    bool checkReply(QNetworkReply *reply, QByteArray *body);
+    bool checkReply(QObject *watcher, QByteArray *body);
 
-    QNetworkAccessManager *m_net;
+    bool m_tlsReady;
+    bool m_tlsLogged;
     bb::pim::notebook::NotebookService *m_service;
     RememberStore m_store;
     QSettings m_settings;

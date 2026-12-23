@@ -1,0 +1,220 @@
+// SPDX-License-Identifier: MIT
+#include "TlsHttp.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <mbedtls/ctr_drbg.h>
+#include <mbedtls/entropy.h>
+#include <mbedtls/error.h>
+#include <mbedtls/net_sockets.h>
+#include <mbedtls/ssl.h>
+#include <mbedtls/x509_crt.h>
+#include <psa/crypto.h>
+
+namespace {
+
+std::string mbedErr(const char *what, int code)
+{
+    char buf[160];
+    mbedtls_strerror(code, buf, sizeof buf);
+    char out[256];
+    snprintf(out, sizeof out, "%s: -0x%04X %s", what, (unsigned)(-code), buf);
+    return out;
+}
+
+std::string verifyErr(unsigned flags)
+{
+    char buf[512];
+    mbedtls_x509_crt_verify_info(buf, sizeof buf, "", flags);
+    std::string s(buf);
+    for (size_t i = 0; i < s.size(); ++i)
+        if (s[i] == '\n')
+            s[i] = ';';
+    return "tanusitvany: " + s;
+}
+
+bool iequalsPrefix(const std::string &line, const char *prefix)
+{
+    const size_t n = strlen(prefix);
+    if (line.size() < n)
+        return false;
+    for (size_t i = 0; i < n; ++i) {
+        char a = line[i], b = prefix[i];
+        if (a >= 'A' && a <= 'Z') a = char(a - 'A' + 'a');
+        if (b >= 'A' && b <= 'Z') b = char(b - 'A' + 'a');
+        if (a != b)
+            return false;
+    }
+    return true;
+}
+
+// Splits raw response into status + body; decodes chunked transfer encoding.
+bool parseResponse(const std::string &raw, TlsHttpResult *r)
+{
+    const size_t hdrEnd = raw.find("\r\n\r\n");
+    if (hdrEnd == std::string::npos) {
+        r->error = "hianyos HTTP valasz";
+        return false;
+    }
+    const std::string head = raw.substr(0, hdrEnd);
+    std::string body = raw.substr(hdrEnd + 4);
+    const size_t sp = head.find(' ');
+    if (head.compare(0, 5, "HTTP/") != 0 || sp == std::string::npos) {
+        r->error = "nem HTTP valasz";
+        return false;
+    }
+    r->status = atoi(head.c_str() + sp + 1);
+
+    bool chunked = false;
+    size_t pos = head.find("\r\n");
+    while (pos != std::string::npos) {
+        const size_t next = head.find("\r\n", pos + 2);
+        const std::string line = head.substr(pos + 2, next == std::string::npos ? std::string::npos : next - pos - 2);
+        if (iequalsPrefix(line, "transfer-encoding:") && line.find("chunked") != std::string::npos)
+            chunked = true;
+        pos = next;
+    }
+    if (!chunked) {
+        r->body = body;
+        return true;
+    }
+    std::string out;
+    size_t p = 0;
+    for (;;) {
+        const size_t eol = body.find("\r\n", p);
+        if (eol == std::string::npos)
+            break;
+        const unsigned long len = strtoul(body.c_str() + p, 0, 16);
+        p = eol + 2;
+        if (len == 0)
+            break;
+        if (p + len > body.size()) {
+            r->error = "csonka chunked valasz";
+            return false;
+        }
+        out.append(body, p, len);
+        p += len + 2;
+    }
+    r->body = out;
+    return true;
+}
+
+} // namespace
+
+bool tlsHttpGlobalInit()
+{
+    return psa_crypto_init() == PSA_SUCCESS;
+}
+
+TlsHttpResult tlsHttpGet(const std::string &host, const std::string &path,
+                         const std::vector<std::string> &headers,
+                         const std::string &caFile, int timeoutMs)
+{
+    TlsHttpResult r;
+    mbedtls_net_context net;
+    mbedtls_ssl_context ssl;
+    mbedtls_ssl_config conf;
+    mbedtls_x509_crt ca;
+    mbedtls_entropy_context entropy;
+    mbedtls_ctr_drbg_context drbg;
+    mbedtls_net_init(&net);
+    mbedtls_ssl_init(&ssl);
+    mbedtls_ssl_config_init(&conf);
+    mbedtls_x509_crt_init(&ca);
+    mbedtls_entropy_init(&entropy);
+    mbedtls_ctr_drbg_init(&drbg);
+
+    // "host" or "host:port"
+    std::string name = host, port = "443";
+    const size_t colon = host.find(':');
+    if (colon != std::string::npos) {
+        name = host.substr(0, colon);
+        port = host.substr(colon + 1);
+    }
+    int ret = 0;
+    std::string raw;
+    const char *pers = "syncberry";
+    do {
+        ret = mbedtls_ctr_drbg_seed(&drbg, mbedtls_entropy_func, &entropy,
+                                    (const unsigned char *)pers, strlen(pers));
+        if (ret != 0) { r.error = mbedErr("rng", ret); break; }
+        ret = mbedtls_x509_crt_parse_file(&ca, caFile.c_str());
+        if (ret < 0) { r.error = mbedErr("CA fajl", ret); break; }
+        ret = mbedtls_net_connect(&net, name.c_str(), port.c_str(), MBEDTLS_NET_PROTO_TCP);
+        if (ret != 0) { r.error = mbedErr("kapcsolodas", ret); break; }
+        ret = mbedtls_ssl_config_defaults(&conf, MBEDTLS_SSL_IS_CLIENT,
+                                          MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT);
+        if (ret != 0) { r.error = mbedErr("config", ret); break; }
+        mbedtls_ssl_conf_authmode(&conf, MBEDTLS_SSL_VERIFY_REQUIRED);
+        mbedtls_ssl_conf_ca_chain(&conf, &ca, 0);
+        mbedtls_ssl_conf_rng(&conf, mbedtls_ctr_drbg_random, &drbg);
+        mbedtls_ssl_conf_read_timeout(&conf, (uint32_t)timeoutMs);
+        ret = mbedtls_ssl_setup(&ssl, &conf);
+        if (ret != 0) { r.error = mbedErr("setup", ret); break; }
+        ret = mbedtls_ssl_set_hostname(&ssl, name.c_str()); // SNI + name check
+        if (ret != 0) { r.error = mbedErr("hostname", ret); break; }
+        mbedtls_ssl_set_bio(&ssl, &net, mbedtls_net_send, 0, mbedtls_net_recv_timeout);
+
+        while ((ret = mbedtls_ssl_handshake(&ssl)) != 0) {
+            if (ret != MBEDTLS_ERR_SSL_WANT_READ && ret != MBEDTLS_ERR_SSL_WANT_WRITE)
+                break;
+        }
+        if (ret != 0) {
+            const unsigned flags = mbedtls_ssl_get_verify_result(&ssl);
+            r.error = (ret == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED && flags)
+                          ? verifyErr(flags) : mbedErr("TLS kezfogas", ret);
+            break;
+        }
+        r.tlsInfo = std::string(mbedtls_ssl_get_version(&ssl)) + " " + mbedtls_ssl_get_ciphersuite(&ssl);
+
+        std::string req = "GET " + path + " HTTP/1.1\r\nHost: " + host + "\r\n";
+        for (size_t i = 0; i < headers.size(); ++i)
+            req += headers[i] + "\r\n";
+        req += "Connection: close\r\n\r\n";
+        size_t sent = 0;
+        while (sent < req.size()) {
+            ret = mbedtls_ssl_write(&ssl, (const unsigned char *)req.data() + sent, req.size() - sent);
+            if (ret == MBEDTLS_ERR_SSL_WANT_READ || ret == MBEDTLS_ERR_SSL_WANT_WRITE)
+                continue;
+            if (ret < 0)
+                break;
+            sent += size_t(ret);
+        }
+        if (ret < 0) { r.error = mbedErr("kuldes", ret); break; }
+
+        unsigned char buf[4096];
+        for (;;) {
+            ret = mbedtls_ssl_read(&ssl, buf, sizeof buf);
+            if (ret == MBEDTLS_ERR_SSL_WANT_READ || ret == MBEDTLS_ERR_SSL_WANT_WRITE)
+                continue;
+#if defined(MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET)
+            if (ret == MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET)
+                continue;
+#endif
+            if (ret == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY || ret == 0)
+                break;
+            if (ret < 0) {
+                // Some servers just drop the TCP connection after the body.
+                if (raw.empty() || ret != MBEDTLS_ERR_NET_CONN_RESET)
+                    r.error = mbedErr("olvasas", ret);
+                break;
+            }
+            raw.append((const char *)buf, size_t(ret));
+            if (raw.size() > 16u * 1024u * 1024u) { r.error = "tul nagy valasz"; break; }
+        }
+        mbedtls_ssl_close_notify(&ssl);
+    } while (0);
+
+    if (r.error.empty())
+        parseResponse(raw, &r);
+
+    mbedtls_net_free(&net);
+    mbedtls_ssl_free(&ssl);
+    mbedtls_ssl_config_free(&conf);
+    mbedtls_x509_crt_free(&ca);
+    mbedtls_ctr_drbg_free(&drbg);
+    mbedtls_entropy_free(&entropy);
+    return r;
+}
