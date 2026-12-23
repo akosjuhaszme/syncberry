@@ -10,6 +10,18 @@ Page {
             onTriggered: sync.syncNow()
         },
         ActionItem {
+            title: "Címkepróba (csak olvas)"
+            ActionBar.placement: ActionBarPlacement.InOverflow
+            enabled: !sync.busy
+            onTriggered: sync.tagProbe()
+        },
+        ActionItem {
+            title: "Telefonon töröltek visszahozása"
+            ActionBar.placement: ActionBarPlacement.InOverflow
+            enabled: !sync.busy
+            onTriggered: sync.restoreDeleted()
+        },
+        ActionItem {
             title: "Napló másolása"
             ActionBar.placement: ActionBarPlacement.InOverflow
             onTriggered: sync.copyLog()
@@ -25,7 +37,8 @@ Page {
         Container {
             topPadding: 20; leftPadding: 20; rightPadding: 20; bottomPadding: 20
             Label {
-                text: "TickTick → Remember (egyirányú, v0.1)"
+                text: "TickTick → Remember, kipipálás visszafelé is"
+                multiline: true
                 textStyle.base: SystemDefaults.TextStyles.SubtitleText
             }
             Container {
@@ -43,6 +56,20 @@ Page {
                     text: "Token mentése"
                     onClicked: { sync.setToken(tokenField.text); tokenField.text = "" }
                 }
+            }
+            Label {
+                text: sync.writeBack ? "Kipipálás visszaírása: bekapcsolva" : "Kipipálás visszaírása: kikapcsolva"
+            }
+            Button {
+                text: sync.writeBack ? "Visszaírás kikapcsolása" : "Visszaírás bekapcsolása"
+                enabled: sync.hasToken && !sync.busy
+                onClicked: { if (sync.writeBack) sync.disableWriteBack(); else sync.enableWriteBack(); }
+            }
+            Button {
+                visible: sync.pending > 0
+                text: "Kipipálások elküldése: " + sync.pending
+                enabled: !sync.busy
+                onClicked: sync.sendPending()
             }
             Label {
                 text: sync.busy ? "Szinkronizálás folyamatban..."

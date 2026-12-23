@@ -3,6 +3,7 @@
 
 #include <bb/pim/notebook/Notebook>
 #include <bb/pim/notebook/NotebookEntry>
+#include <bb/pim/notebook/NotebookEntryConstraint>
 #include <bb/pim/notebook/NotebookEntryDescription>
 #include <bb/pim/notebook/NotebookEntryFilter>
 
@@ -107,37 +108,185 @@ QSet<QString> RememberStore::mappedEntryIds()
     return ids;
 }
 
-static void fillEntry(NotebookEntry *entry, const TtTask &task, const TtProject &project, bool isNote)
+static EntryData dataOf(const TtTask &task, const TtProject &project, bool isNote)
+{
+    EntryData d;
+    d.title = task.title;
+    d.text = entryText(task, project, isNote);
+    if (!isNote)
+        d.due = task.due;
+    d.completed = !isNote && task.completed;
+    return d;
+}
+
+static EntryData dataOf(const NotebookEntry &entry)
+{
+    EntryData d;
+    d.title = entry.title();
+    d.text = entry.description().plainText();
+    d.due = entry.dueDateTime();
+    d.completed = entry.status() == NotebookEntryStatus::Completed;
+    return d;
+}
+
+static bool sameContent(const EntryData &a, const EntryData &b)
+{
+    return a.title.simplified() == b.title.simplified() && a.text.simplified() == b.text.simplified()
+        && ttFormatDate(a.due) == ttFormatDate(b.due);
+}
+
+static void fillEntry(NotebookEntry *entry, const EntryData &data, bool isNote)
 {
     NotebookEntryDescription desc;
-    desc.setText(entryText(task, project, isNote));
+    desc.setText(data.text);
 
-    entry->setTitle(task.title);
+    entry->setTitle(data.title);
     entry->setDescription(desc);
     if (isNote)
         entry->setStatus(NotebookEntryStatus::NotActionable);
     else
-        entry->setStatus(task.completed ? NotebookEntryStatus::Completed : NotebookEntryStatus::NotCompleted);
-    if (!isNote && task.due.isValid())
-        entry->setDueDateTime(task.due);
+        entry->setStatus(data.completed ? NotebookEntryStatus::Completed : NotebookEntryStatus::NotCompleted);
+    if (data.due.isValid())
+        entry->setDueDateTime(data.due);
     else
         entry->resetDueDateTime();
 }
 
+// The base is what Remember returned right after SyncBerry last wrote the entry,
+// plus the fingerprint of the TickTick version it was written from.
+QVariantMap RememberStore::base(const QString &taskId) const
+{
+    return m_settings.value("base/" + taskId).toMap();
+}
+
+static EntryData dataOf(const QVariantMap &base)
+{
+    EntryData d;
+    d.title = base.value("title").toString();
+    d.text = base.value("text").toString();
+    d.due = ttParseDate(base.value("due").toString());
+    d.completed = base.value("completed").toBool();
+    return d;
+}
+
+void RememberStore::saveBase(const QString &taskId, const EntryData &phone, const QString &fingerprint)
+{
+    QVariantMap m;
+    m.insert("title", phone.title);
+    m.insert("text", phone.text);
+    m.insert("due", ttFormatDate(phone.due));
+    m.insert("completed", phone.completed);
+    m.insert("tt", fingerprint);
+    m_settings.setValue("base/" + taskId, m);
+}
+
+// Moving an entry to another folder gives it a new id. Looks for it by content.
+NotebookEntry RememberStore::findMoved(const QVariantMap &base)
+{
+    const EntryData wanted = dataOf(base);
+    if (wanted.title.simplified().isEmpty())
+        return NotebookEntry();
+    const QSet<QString> mapped = mappedEntryIds();
+    QList<NotebookId> folders;
+    folders << notesFolder().id();
+    m_settings.beginGroup("folder");
+    const QStringList keys = m_settings.childKeys();
+    for (int i = 0; i < keys.size(); ++i)
+        folders << NotebookId(m_settings.value(keys.at(i)).toString());
+    m_settings.endGroup();
+    for (int k = 0; k < folders.size(); ++k) {
+        NotebookEntryFilter f;
+        f.setParentNotebookId(folders.at(k));
+        const QList<NotebookEntry> entries = m_service->notebookEntries(f);
+        for (int i = 0; i < entries.size(); ++i) {
+            if (mapped.contains(entries.at(i).id().toString()))
+                continue;
+            const NotebookEntry e = m_service->notebookEntry(entries.at(i).id());
+            if (e.isValid() && sameText(e, wanted.title, wanted.text))
+                return e;
+        }
+    }
+    return NotebookEntry();
+}
+
+bool RememberStore::saveCopy(const EntryData &phone, bool isNote, const NotebookId &folder, QString *log)
+{
+    EntryData copy = phone;
+    copy.title += QString::fromUtf8(" (telefonos változat)");
+    NotebookEntry entry;
+    fillEntry(&entry, copy, isNote);
+    const NotebookServiceResult::Type r = m_service->addNotebookEntry(&entry, folder);
+    if (r == NotebookServiceResult::Success)
+        *log += QString::fromUtf8("Mindkét oldalon változott, a telefonos változatot másolatként megőriztem: %1\n").arg(phone.title);
+    else
+        *log += QString::fromUtf8("Mindkét oldalon változott, és a másolat nem sikerült (hiba %1), ezért nem írtam felül: %2\n")
+                    .arg(int(r)).arg(phone.title);
+    return r == NotebookServiceResult::Success;
+}
+
 bool RememberStore::upsert(const TtTask &task, const TtProject &project,
-                           const NotebookId &folder, int *moved, QString *log)
+                           const NotebookId &folder, PhoneChanges *changes, QString *log)
 {
     const bool isNote = project.isNote || task.isNote;
     const QString key = "entry/" + task.id;
     const QStringList stored = m_settings.value(key).toString().split('|');
 
+    if (m_settings.contains("hidden/" + task.id))
+        return true; // deleted on the phone
+
     NotebookEntry entry;
     if (stored.size() == 2)
         entry = m_service->notebookEntry(NotebookEntryId(stored.at(0)));
+    const QVariantMap known = base(task.id);
+    if (stored.size() == 2 && !entry.isValid() && !known.isEmpty()) {
+        entry = findMoved(known);
+        if (!entry.isValid()) {
+            m_settings.setValue("hidden/" + task.id, true);
+            ++changes->deleted;
+            return true;
+        }
+        m_settings.setValue(key, entry.id().toString() + "|" + project.id);
+    }
     const bool exists = entry.isValid();
     const bool misplaced = exists && entry.parentNotebookId().toString() != folder.toString();
 
-    fillEntry(&entry, task, project, isNote);
+    EntryData data = dataOf(task, project, isNote);
+    const QString fingerprint = ttFingerprint(task);
+    bool phoneWins = false;
+    if (exists && !known.isEmpty()) {
+        const EntryData phone = dataOf(entry);
+        const EntryData last = dataOf(known);
+        const bool edited = !sameContent(phone, last);
+        const bool ticked = !isNote && phone.completed && !last.completed;
+        if (known.value("tt").toString() == fingerprint) {
+            if (edited)
+                ++changes->edited;
+            if (ticked && !task.completed) {
+                TtCompletion c;
+                c.taskId = task.id;
+                c.projectId = task.projectId;
+                c.title = task.title;
+                c.expected = fingerprint;
+                changes->completions << c;
+            }
+            if (!misplaced)
+                return true;
+            phoneWins = edited || phone.completed != last.completed;
+            if (phoneWins)
+                data = phone;
+        } else {
+            if (edited && !sameContent(phone, data)) {
+                if (!saveCopy(phone, isNote, folder, log))
+                    return false;
+                // Never copy the same edit twice, even if the write below fails.
+                saveBase(task.id, phone, known.value("tt").toString());
+            }
+            if (ticked && !task.completed)
+                *log += QString::fromUtf8("A telefonon kipipáltad, de közben változott a TickTickben, ezért nyitva maradt: %1\n").arg(task.title);
+        }
+    }
+
+    fillEntry(&entry, data, isNote);
     NotebookServiceResult::Type r;
     if (exists)
         r = m_service->updateNotebookEntry(entry, folder);
@@ -155,7 +304,7 @@ bool RememberStore::upsert(const TtTask &task, const TtProject &project,
         for (int i = 0; i < inFolder.size() && !placed; ++i) {
             const NotebookEntry e = m_service->notebookEntry(inFolder.at(i).id());
             if (e.isValid() && !mapped.contains(e.id().toString())
-                    && sameText(e, task.title, entryText(task, project, isNote))) {
+                    && sameText(e, data.title, data.text)) {
                 entry = e;
                 r = NotebookServiceResult::Success;
                 placed = true;
@@ -173,7 +322,7 @@ bool RememberStore::upsert(const TtTask &task, const TtProject &project,
             return false;
         }
         NotebookEntry fresh;
-        fillEntry(&fresh, task, project, isNote);
+        fillEntry(&fresh, data, isNote);
         if (entry.reminderTime().isValid())
             fresh.setReminderTime(entry.reminderTime());
         r = m_service->addNotebookEntry(&fresh, folder);
@@ -190,8 +339,11 @@ bool RememberStore::upsert(const TtTask &task, const TtProject &project,
         return false;
     }
     m_settings.setValue(key, entry.id().toString() + "|" + project.id);
+    const NotebookEntry written = m_service->notebookEntry(entry.id());
+    if (!phoneWins && written.isValid())
+        saveBase(task.id, dataOf(written), fingerprint);
     if (misplaced && placed)
-        ++*moved;
+        ++changes->moved;
     return true;
 }
 
@@ -270,14 +422,79 @@ int RememberStore::completeMissing(const QSet<QString> &fetchedProjects, const Q
         const NotebookEntry e = m_service->notebookEntry(NotebookEntryId(v.at(0)));
         if (!e.isValid()) {
             m_settings.remove("entry/" + keys.at(i));
+            m_settings.remove("base/" + keys.at(i));
+            m_settings.remove("hidden/" + keys.at(i));
             continue;
         }
         if (e.status() == NotebookEntryStatus::NotCompleted) {
             m_service->setNotebookEntryStatus(e.id(), NotebookEntryStatus::Completed);
             ++count;
         }
+        completionSent(keys.at(i));
     }
     return count;
+}
+
+void RememberStore::completionSent(const QString &taskId)
+{
+    QVariantMap m = base(taskId);
+    if (m.isEmpty())
+        return;
+    m.insert("completed", true);
+    // Matches no TickTick version, so a task reopened there opens here again.
+    m.insert("tt", "done");
+    m_settings.setValue("base/" + taskId, m);
+}
+
+int RememberStore::restoreDeleted()
+{
+    m_settings.beginGroup("hidden");
+    const QStringList ids = m_settings.childKeys();
+    m_settings.endGroup();
+    for (int i = 0; i < ids.size(); ++i) {
+        m_settings.remove("hidden/" + ids.at(i));
+        m_settings.remove("base/" + ids.at(i));
+        m_settings.remove("entry/" + ids.at(i));
+    }
+    return ids.size();
+}
+
+void RememberStore::tagProbe(QString *log) const
+{
+    const QString tag = "probacimke";
+    int found = 0;
+    const QList<Notebook> books = m_service->notebooks();
+    for (int k = 0; k < books.size(); ++k) {
+        NotebookEntryFilter f;
+        f.setParentNotebookId(books.at(k).id());
+        const QList<NotebookEntry> entries = m_service->notebookEntries(f);
+        for (int i = 0; i < entries.size(); ++i) {
+            if (entries.at(i).title().simplified().toLower() != QString::fromUtf8("címkepróba"))
+                continue;
+            ++found;
+            const NotebookEntry e = m_service->notebookEntry(entries.at(i).id());
+            const NotebookEntryDescription d = e.description();
+            *log += QString::fromUtf8("Címkepróba: mappa %1, a mappa %2 címkét, leírás típusa %3, szövege: [%4]\n")
+                        .arg(books.at(k).id().toString(),
+                             books.at(k).hasNotebookEntryConstraint(NotebookEntryConstraint::TagsNotSupported)
+                                 ? QString("nem enged") : QString("enged"),
+                             d.type() == NotebookEntryDescription::HTML ? QString("HTML") : QString("sima"), d.text().left(300));
+        }
+    }
+    if (!found) {
+        *log += QString::fromUtf8("Címkepróba: nincs „címkepróba” című bejegyzés. Hozz létre egyet a Rememberben, "
+                                  "tedd rá a „probacimke” címkét, és próbáld újra.\n");
+        return;
+    }
+    // Does Remember's own search know about tags?
+    NotebookEntryFilter f;
+    f.setSearchString(tag);
+    const QList<NotebookEntry> hits = m_service->notebookEntries(f);
+    bool hit = false;
+    for (int i = 0; i < hits.size(); ++i)
+        hit = hit || hits.at(i).title().simplified().toLower() == QString::fromUtf8("címkepróba");
+    *log += QString::fromUtf8("Címkepróba: a „probacimke” keresés %1 bejegyzést talált, a próbabejegyzés %2.\n")
+                .arg(hits.size()).arg(hit ? QString::fromUtf8("köztük van") : QString::fromUtf8("nincs köztük"));
 }
 
 void RememberStore::removeSpikeFolder(QString *log)

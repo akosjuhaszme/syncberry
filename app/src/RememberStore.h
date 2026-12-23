@@ -3,15 +3,37 @@
 #define REMEMBERSTORE_H
 
 #include "TickTickParse.h"
+#include "TickTickWrite.h"
 
 #include <QList>
 #include <QMultiHash>
 #include <QSet>
 #include <QSettings>
 #include <QStringList>
+#include <QVariantMap>
+#include <bb/pim/notebook/NotebookEntry>
 #include <bb/pim/notebook/NotebookService>
 
-// Writes TickTick data into the native Remember database (one-way, SyncBerry v0.1).
+// The user-visible content of a Remember entry.
+struct EntryData {
+    QString title;
+    QString text;
+    QDateTime due;
+    bool completed;
+    EntryData() : completed(false) {}
+};
+
+// What a sync found on the phone side.
+struct PhoneChanges {
+    QList<TtCompletion> completions; // ticked off in Remember, still open in TickTick
+    int edited;                      // edited in Remember, kept as they are
+    int deleted;                     // deleted in Remember, not brought back
+    int moved;
+    PhoneChanges() : edited(0), deleted(0), moved(0) {}
+};
+
+// Writes TickTick data into the native Remember database and detects what was
+// changed on the phone since SyncBerry last wrote an entry ("base/<task id>").
 // Remember decides note vs task by the folder: task lists get their own
 // folders; notes (NOTE lists and single notes in task lists) go into the
 // built-in "Unfiled Entries - Notes" folder.
@@ -25,10 +47,11 @@ public:
     // The built-in notes folder, invalid id if there is none.
     bb::pim::notebook::NotebookId notesFolderId() const;
     // Creates or updates the Remember entry of a TickTick task or note in the
-    // given folder, moving it there if an earlier sync put it elsewhere (*moved
-    // is then incremented). Returns false on error.
+    // given folder, moving it there if it is elsewhere. Entries changed only on
+    // the phone are left alone and reported in *changes; if both sides changed,
+    // TickTick wins and the phone's version is kept as a copy. False on error.
     bool upsert(const TtTask &task, const TtProject &project,
-                const bb::pim::notebook::NotebookId &folder, int *moved, QString *log);
+                const bb::pim::notebook::NotebookId &folder, PhoneChanges *changes, QString *log);
     // Deletes copies of the given list's notes that a failed move left behind.
     // Only entries that are not in use by SyncBerry and whose title and text are
     // exactly what SyncBerry wrote are deleted. Returns how many were deleted.
@@ -37,6 +60,13 @@ public:
     // Tasks of the given lists that are no longer returned by TickTick
     // (completed or deleted there) are marked completed in Remember.
     int completeMissing(const QSet<QString> &fetchedProjects, const QSet<QString> &seenTasks);
+    // Call after a completion reached TickTick.
+    void completionSent(const QString &taskId);
+    // Lets the next sync recreate the entries deleted on the phone. Returns how many.
+    int restoreDeleted();
+    // Read-only: logs what the public API reveals about a tag the user put on
+    // the entry titled "címkepróba".
+    void tagProbe(QString *log) const;
     // Removes the spike's "Remember Sync teszt" folder and its entries.
     void removeSpikeFolder(QString *log);
     int mappedCount() const;
@@ -47,6 +77,10 @@ private:
                   const bb::pim::notebook::NotebookId &folder, bool isNote) const;
     bool removeEntry(const bb::pim::notebook::NotebookEntryId &id, QString *log);
     QSet<QString> mappedEntryIds();
+    QVariantMap base(const QString &taskId) const;
+    void saveBase(const QString &taskId, const EntryData &phone, const QString &fingerprint);
+    bb::pim::notebook::NotebookEntry findMoved(const QVariantMap &base);
+    bool saveCopy(const EntryData &phone, bool isNote, const bb::pim::notebook::NotebookId &folder, QString *log);
     bb::pim::notebook::NotebookService *m_service;
     QSettings m_settings;
 };

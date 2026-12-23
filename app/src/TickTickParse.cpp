@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "TickTickParse.h"
 
+#include <QCryptographicHash>
 #include <QStringList>
 #include <QVariantList>
 #include <QVariantMap>
@@ -53,42 +54,120 @@ QList<TtProject> ttParseProjects(const QVariant &json)
     return out;
 }
 
+TtTask ttParseTask(const QVariantMap &m)
+{
+    TtTask t;
+    t.id = m.value("id").toString();
+    t.projectId = m.value("projectId").toString();
+    t.title = m.value("title").toString();
+    QStringList parts;
+    const QString content = m.value("content").toString();
+    const QString desc = m.value("desc").toString();
+    if (!content.isEmpty())
+        parts << content;
+    if (!desc.isEmpty() && desc != content)
+        parts << desc;
+    const QVariantList items = m.value("items").toList();
+    for (int j = 0; j < items.size(); ++j) {
+        const QVariantMap it = items.at(j).toMap();
+        const bool done = it.value("status").toInt() != 0;
+        parts << QString::fromUtf8(done ? "\xE2\x98\x91 " : "\xE2\x98\x90 ") + it.value("title").toString();
+    }
+    t.text = parts.join("\n");
+    t.due = ttParseDate(m.value("dueDate").toString());
+    t.completed = m.value("status").toInt() == 2;
+    t.kind = m.value("kind").toString().toUpper();
+    t.isNote = t.kind == QLatin1String("NOTE");
+    t.repeating = !m.value("repeatFlag").toString().isEmpty();
+    const QVariantList tags = m.value("tags").toList();
+    for (int j = 0; j < tags.size(); ++j) {
+        const QString tag = tags.at(j).toString().simplified().replace(QLatin1Char(' '), QLatin1Char('_'));
+        if (!tag.isEmpty())
+            t.tags << tag;
+    }
+    return t;
+}
+
 QList<TtTask> ttParseProjectData(const QVariant &json)
 {
     QList<TtTask> out;
     const QVariantList tasks = json.toMap().value("tasks").toList();
     for (int i = 0; i < tasks.size(); ++i) {
-        const QVariantMap m = tasks.at(i).toMap();
-        TtTask t;
-        t.id = m.value("id").toString();
-        t.projectId = m.value("projectId").toString();
-        t.title = m.value("title").toString();
-        QStringList parts;
-        const QString content = m.value("content").toString();
-        const QString desc = m.value("desc").toString();
-        if (!content.isEmpty())
-            parts << content;
-        if (!desc.isEmpty() && desc != content)
-            parts << desc;
-        const QVariantList items = m.value("items").toList();
-        for (int j = 0; j < items.size(); ++j) {
-            const QVariantMap it = items.at(j).toMap();
-            const bool done = it.value("status").toInt() != 0;
-            parts << QString::fromUtf8(done ? "\xE2\x98\x91 " : "\xE2\x98\x90 ") + it.value("title").toString();
-        }
-        t.text = parts.join("\n");
-        t.due = ttParseDate(m.value("dueDate").toString());
-        t.completed = m.value("status").toInt() == 2;
-        t.kind = m.value("kind").toString().toUpper();
-        t.isNote = t.kind == QLatin1String("NOTE");
-        const QVariantList tags = m.value("tags").toList();
-        for (int j = 0; j < tags.size(); ++j) {
-            const QString tag = tags.at(j).toString().simplified().replace(QLatin1Char(' '), QLatin1Char('_'));
-            if (!tag.isEmpty())
-                t.tags << tag;
-        }
+        const TtTask t = ttParseTask(tasks.at(i).toMap());
         if (!t.id.isEmpty())
             out << t;
     }
     return out;
+}
+
+QString ttFingerprint(const TtTask &t)
+{
+    QStringList tags = t.tags;
+    tags.sort();
+    QStringList f;
+    f << t.title << t.text << ttFormatDate(t.due) << (t.completed ? "1" : "0")
+      << (t.isNote ? "1" : "0") << tags.join(" ");
+    const QByteArray data = f.join(QString(QChar(0x1f))).toUtf8();
+    return QString::fromLatin1(QCryptographicHash::hash(data, QCryptographicHash::Sha1).toHex());
+}
+
+QString ttFormatDate(const QDateTime &dt)
+{
+    return dt.isValid() ? dt.toUTC().toString("yyyy-MM-ddTHH:mm:ss") + "+0000" : QString();
+}
+
+static QByteArray jsonString(const QString &s)
+{
+    QString out = "\"";
+    for (int i = 0; i < s.size(); ++i) {
+        const ushort c = s.at(i).unicode();
+        if (c == '"' || c == '\\')
+            out += QString("\\") + s.at(i);
+        else if (c == '\n')
+            out += "\\n";
+        else if (c < 0x20)
+            out += "\\u" + QString::number(c, 16).rightJustified(4, QLatin1Char('0'));
+        else
+            out += s.at(i);
+    }
+    return (out + "\"").toUtf8();
+}
+
+QByteArray ttToJson(const QVariant &v)
+{
+    if (!v.isValid())
+        return "null";
+    switch (int(v.type())) {
+    case QVariant::Bool:
+        return v.toBool() ? "true" : "false";
+    case QVariant::Int:
+    case QVariant::LongLong:
+        return QByteArray::number(v.toLongLong());
+    case QVariant::UInt:
+    case QVariant::ULongLong:
+        return QByteArray::number(v.toULongLong());
+    case QVariant::Double: {
+        const double d = v.toDouble();
+        if (d > -9e15 && d < 9e15 && double(qlonglong(d)) == d)
+            return QByteArray::number(qlonglong(d));
+        return QByteArray::number(d, 'g', 17);
+    }
+    case QVariant::StringList:
+    case QVariant::List: {
+        const QVariantList l = v.toList();
+        QByteArray out = "[";
+        for (int i = 0; i < l.size(); ++i)
+            out += (i ? "," : "") + ttToJson(l.at(i));
+        return out + "]";
+    }
+    case QVariant::Map: {
+        const QVariantMap m = v.toMap();
+        QByteArray out = "{";
+        for (QVariantMap::const_iterator it = m.constBegin(); it != m.constEnd(); ++it)
+            out += (it == m.constBegin() ? "" : ",") + jsonString(it.key()) + ":" + ttToJson(it.value());
+        return out + "}";
+    }
+    default:
+        return jsonString(v.toString());
+    }
 }
