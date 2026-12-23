@@ -12,6 +12,8 @@ using namespace bb::pim::notebook;
 
 static const char *kApiHost = "api.ticktick.com";
 static const char *kApiBase = "/open/v1";
+// Limits the extra requests per sync if /project/{id}/data leaves the tags out.
+static const int kMaxDetailRequests = 100;
 static const char *kCaFile = "app/native/assets/cacert.pem";
 
 // Runs on a worker thread. BB10's own TLS stack (Qt 4 + system OpenSSL) fails the
@@ -32,6 +34,9 @@ SyncController::SyncController(QObject *parent)
       m_service(new NotebookService(this)),
       m_store(m_service),
       m_busy(false),
+      m_detailIndex(0),
+      m_detailBudget(0),
+      m_tagged(0),
       m_written(0),
       m_errors(0)
 {
@@ -141,6 +146,8 @@ void SyncController::syncNow()
     m_fetchedProjects.clear();
     m_seenTasks.clear();
     m_kinds.clear();
+    m_detailBudget = kMaxDetailRequests;
+    m_tagged = 0;
     m_written = 0;
     m_errors = 0;
 
@@ -199,7 +206,9 @@ void SyncController::fetchNextProject()
         for (QMap<QString, int>::const_iterator it = m_kinds.constBegin(); it != m_kinds.constEnd(); ++it)
             kinds << QString("%1: %2").arg(it.key()).arg(it.value());
         if (!kinds.isEmpty())
-            append("TickTick típusok: " + kinds.join(", "));
+            append(QString("TickTick típusok: %1; címkés: %2 (címke forrása: %3)")
+                       .arg(kinds.join(", ")).arg(m_tagged)
+                       .arg(m_settings.value("dataHasTags").toBool() ? "lista" : "egyenként"));
         finish(m_errors == 0);
         return;
     }
@@ -225,14 +234,55 @@ void SyncController::onProjectDataReply()
         fetchNextProject();
         return;
     }
-    const QList<TtTask> tasks = ttParseProjectData(v);
+    m_tasks = ttParseProjectData(v);
     // The inbox's real id comes back in the data; map entries under it too.
     QString projectId = m_current.id;
     const QString realId = v.toMap().value("project").toMap().value("id").toString();
     if (!realId.isEmpty())
         projectId = realId;
     m_current.id = projectId;
+    for (int i = 0; i < m_tasks.size(); ++i)
+        if (m_tasks.at(i).hasTagsField)
+            m_settings.setValue("dataHasTags", true);
+    m_detailIndex = 0;
+    fetchNextDetail();
+}
 
+// TickTick documents "tags" for a single task, but its example of the list reply
+// has none. Until a list reply is seen with tags, ask for them task by task.
+void SyncController::fetchNextDetail()
+{
+    if (m_detailIndex >= m_tasks.size() || m_detailBudget <= 0
+            || m_settings.value("dataHasTags").toBool()) {
+        writeProject();
+        return;
+    }
+    --m_detailBudget;
+    get("/project/" + QString::fromLatin1(QUrl::toPercentEncoding(m_current.id))
+            + "/task/" + QString::fromLatin1(QUrl::toPercentEncoding(m_tasks.at(m_detailIndex).id)),
+        SLOT(onTaskDetailReply()));
+}
+
+void SyncController::onTaskDetailReply()
+{
+    QByteArray body;
+    if (checkReply(sender(), &body)) {
+        bb::data::JsonDataAccess json;
+        const TtTask detail = ttParseTask(json.loadFromBuffer(body));
+        if (!json.hasError() && detail.id == m_tasks.at(m_detailIndex).id)
+            m_tasks[m_detailIndex].tags = detail.tags;
+    } else {
+        append("A címkék lekérése nem sikerült, most címkék nélkül folytatom.");
+        m_detailBudget = 0;
+    }
+    ++m_detailIndex;
+    fetchNextDetail();
+}
+
+void SyncController::writeProject()
+{
+    const QList<TtTask> tasks = m_tasks;
+    const QString projectId = m_current.id;
     QString log;
     const NotebookId folder = m_store.folderFor(m_current, &log);
     if (!folder.isValid()) {
@@ -243,16 +293,18 @@ void SyncController::onProjectDataReply()
         return;
     }
     const NotebookId notes = m_store.notesFolderId();
-    int ok = 0, noteCount = 0, moved = 0;
+    int ok = 0, noteCount = 0, added = 0, moved = 0;
     for (int i = 0; i < tasks.size(); ++i) {
         TtTask t = tasks.at(i);
         if (t.projectId.isEmpty())
             t.projectId = projectId;
         ++m_kinds[t.kind.isEmpty() ? QString("nincs megadva") : t.kind];
+        if (!t.tags.isEmpty())
+            ++m_tagged;
         const bool isNote = m_current.isNote || t.isNote;
         if (isNote)
             ++noteCount;
-        if (m_store.upsert(t, m_current, isNote ? notes : folder, &moved, &log))
+        if (m_store.upsert(t, m_current, isNote ? notes : folder, &added, &moved, &log))
             ++ok;
         else
             ++m_errors;
@@ -266,6 +318,8 @@ void SyncController::onProjectDataReply()
     QString line = QString("%1: %2/%3 bejegyzés").arg(m_current.name).arg(ok).arg(tasks.size());
     if (noteCount)
         line += QString(", ebből %1 jegyzet").arg(noteCount);
+    if (added)
+        line += QString(", új: %1").arg(added);
     if (moved)
         line += QString(", áthelyezve: %1").arg(moved);
     if (cleaned)

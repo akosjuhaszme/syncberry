@@ -53,40 +53,47 @@ QList<TtProject> ttParseProjects(const QVariant &json)
     return out;
 }
 
+TtTask ttParseTask(const QVariant &json)
+{
+    const QVariantMap m = json.toMap();
+    TtTask t;
+    t.id = m.value("id").toString();
+    t.projectId = m.value("projectId").toString();
+    t.title = m.value("title").toString();
+    QStringList parts;
+    const QString content = m.value("content").toString();
+    const QString desc = m.value("desc").toString();
+    if (!content.isEmpty())
+        parts << content;
+    if (!desc.isEmpty() && desc != content)
+        parts << desc;
+    const QVariantList items = m.value("items").toList();
+    for (int j = 0; j < items.size(); ++j) {
+        const QVariantMap it = items.at(j).toMap();
+        const bool done = it.value("status").toInt() != 0;
+        parts << QString::fromUtf8(done ? "\xE2\x98\x91 " : "\xE2\x98\x90 ") + it.value("title").toString();
+    }
+    t.text = parts.join("\n");
+    t.due = ttParseDate(m.value("dueDate").toString());
+    t.completed = m.value("status").toInt() == 2;
+    t.kind = m.value("kind").toString().toUpper();
+    t.isNote = t.kind == QLatin1String("NOTE");
+    t.hasTagsField = m.contains("tags");
+    const QVariantList tags = m.value("tags").toList();
+    for (int j = 0; j < tags.size(); ++j) {
+        const QString tag = tags.at(j).toString().simplified().replace(QLatin1Char(' '), QLatin1Char('_'));
+        if (!tag.isEmpty())
+            t.tags << tag;
+    }
+    return t;
+}
+
 QList<TtTask> ttParseProjectData(const QVariant &json)
 {
     QList<TtTask> out;
     const QVariantList tasks = json.toMap().value("tasks").toList();
     for (int i = 0; i < tasks.size(); ++i) {
-        const QVariantMap m = tasks.at(i).toMap();
-        TtTask t;
-        t.id = m.value("id").toString();
-        t.projectId = m.value("projectId").toString();
-        t.title = m.value("title").toString();
-        QStringList parts;
-        const QString content = m.value("content").toString();
-        const QString desc = m.value("desc").toString();
-        if (!content.isEmpty())
-            parts << content;
-        if (!desc.isEmpty() && desc != content)
-            parts << desc;
-        const QVariantList items = m.value("items").toList();
-        for (int j = 0; j < items.size(); ++j) {
-            const QVariantMap it = items.at(j).toMap();
-            const bool done = it.value("status").toInt() != 0;
-            parts << QString::fromUtf8(done ? "\xE2\x98\x91 " : "\xE2\x98\x90 ") + it.value("title").toString();
-        }
-        t.text = parts.join("\n");
-        t.due = ttParseDate(m.value("dueDate").toString());
-        t.completed = m.value("status").toInt() == 2;
-        t.kind = m.value("kind").toString().toUpper();
-        t.isNote = t.kind == QLatin1String("NOTE");
-        const QVariantList tags = m.value("tags").toList();
-        for (int j = 0; j < tags.size(); ++j) {
-            const QString tag = tags.at(j).toString().simplified().replace(QLatin1Char(' '), QLatin1Char('_'));
-            if (!tag.isEmpty())
-                t.tags << tag;
-        }
+        const TtTask t = ttParseTask(tasks.at(i));
         if (!t.id.isEmpty())
             out << t;
     }

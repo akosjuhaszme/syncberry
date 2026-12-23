@@ -26,9 +26,9 @@ public:
     bb::pim::notebook::NotebookId notesFolderId() const;
     // Creates or updates the Remember entry of a TickTick task or note in the
     // given folder, moving it there if an earlier sync put it elsewhere (*moved
-    // is then incremented). Returns false on error.
+    // is then incremented; *added for a new entry). Returns false on error.
     bool upsert(const TtTask &task, const TtProject &project,
-                const bb::pim::notebook::NotebookId &folder, int *moved, QString *log);
+                const bb::pim::notebook::NotebookId &folder, int *added, int *moved, QString *log);
     // Deletes copies of the given list's notes that a failed move left behind.
     // Only entries that are not in use by SyncBerry and whose title and text are
     // exactly what SyncBerry wrote are deleted. Returns how many were deleted.

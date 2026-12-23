@@ -44,11 +44,14 @@ signals:
 private slots:
     void onProjectsReply();
     void onProjectDataReply();
+    void onTaskDetailReply();
     void onAutoSync();
 
 private:
     void get(const QString &path, const char *slot);
     void fetchNextProject();
+    void fetchNextDetail();
+    void writeProject();
     void finish(bool ok);
     void append(const QString &line);
     bool checkReply(QObject *watcher, QByteArray *body);
@@ -65,6 +68,10 @@ private:
     TtProject m_current;
     QSet<QString> m_fetchedProjects;
     QSet<QString> m_seenTasks;
+    QList<TtTask> m_tasks;      // of m_current
+    int m_detailIndex;          // next of m_tasks to ask for its tags
+    int m_detailBudget;         // single-task requests left in this sync
+    int m_tagged;               // items that came with tags
     int m_written;
     QMap<QString, int> m_kinds; // TickTick kind -> count, for the log
     int m_errors;

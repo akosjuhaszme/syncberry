@@ -125,7 +125,7 @@ static void fillEntry(NotebookEntry *entry, const TtTask &task, const TtProject 
 }
 
 bool RememberStore::upsert(const TtTask &task, const TtProject &project,
-                           const NotebookId &folder, int *moved, QString *log)
+                           const NotebookId &folder, int *added, int *moved, QString *log)
 {
     const bool isNote = project.isNote || task.isNote;
     const QString key = "entry/" + task.id;
@@ -190,6 +190,8 @@ bool RememberStore::upsert(const TtTask &task, const TtProject &project,
         return false;
     }
     m_settings.setValue(key, entry.id().toString() + "|" + project.id);
+    if (!exists)
+        ++*added;
     if (misplaced && placed)
         ++*moved;
     return true;

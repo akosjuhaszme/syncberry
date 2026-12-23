@@ -25,11 +25,14 @@ struct TtTask {
     QString kind;      // "TEXT", "NOTE" or "CHECKLIST"; empty if the API left it out
     bool isNote;       // kind == "NOTE"; notes can also live in ordinary task lists
     QStringList tags;
+    bool hasTagsField; // the reply had a "tags" key, even if it was empty
 };
 
 // TickTick dates look like "2019-11-13T03:00:00+0000". Returns local time, invalid on error.
 QDateTime ttParseDate(const QString &s);
 QList<TtProject> ttParseProjects(const QVariant &json);
+// One task object, e.g. the body of GET /project/{id}/task/{id}.
+TtTask ttParseTask(const QVariant &json);
 // The body of GET /project/{id}/data: {"project":{...},"tasks":[...]}.
 QList<TtTask> ttParseProjectData(const QVariant &json);
 
