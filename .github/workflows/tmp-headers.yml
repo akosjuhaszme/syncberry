@@ -12,11 +12,9 @@ jobs:
       - name: Show notebook API
         run: |
           d=$(find / -type d -path '*bb/pim/notebook' 2>/dev/null | head -1); echo "DIR $d"; ls "$d"
-          grep -rn -i -B8 -A8 tag "$d/NotebookEntryConstraint.hpp" "$d/NotebookEntryDescription.hpp"
-          grep -v '^ *$' "$d/NotebookDomain.hpp"
-          sed -n '/defaultNotebook/,/notebooks/p;/updateNotebookEntry/,+3p' "$d/NotebookService.hpp"
-          grep -n -B45 'Type updateNotebookEntry' "$d/NotebookService.hpp"
-          grep -n -B40 'Type addNotebook(' "$d/NotebookService.hpp"
-          grep -n -B22 'defaultNotesNotebook\|defaultTasksNotebook' "$d/NotebookService.hpp"
-          grep -rln -i 'tag' /opt/bb10-sdk/target/qnx6/usr/include/bb/pim | head -20
-          l=$(find /opt/bb10-sdk -name 'libbbpim*.so*' | head -1); echo "LIB $l"; [ -n "$l" ] && grep -aoiE '[ -~]*tag[ -~]*' "$l" | sort -u | head -60
+          l=/opt/bb10-sdk/target/qnx6/armle-v7/usr/lib/libbbpim.so
+          n=$(find / -name '*arm*nm' -type f 2>/dev/null | head -1); [ -n "$n" ] || n=$(command -v nm || command -v llvm-nm); f=$(command -v c++filt || command -v llvm-cxxfilt || find / -name '*c++filt' -type f 2>/dev/null | head -1); echo "NM $n FILT $f"
+          "$n" -D --defined-only "$l" > /tmp/syms; wc -l /tmp/syms
+          grep -iE 'tag' /tmp/syms | grep -E 'notebook|3tag' | awk '{print $2,$3}' > /tmp/t; awk '{print $2}' /tmp/t | "$f" > /tmp/d; paste -d' ' /tmp/t /tmp/d | cut -c1-330 | head -150
+          echo "ALLNB"; grep -E 'NK?2bb3pim8notebook13NotebookEntry[0-9C]' /tmp/syms | awk '{print $2,$3}' | head -70
+          find / -ipath '*bb/tag*' 2>/dev/null | head; ls /opt/bb10-sdk/target/qnx6/armle-v7/usr/lib | grep -iE 'tag|pim|note|remember'
