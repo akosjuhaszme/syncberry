@@ -4,6 +4,8 @@
 
 #include "TickTickParse.h"
 
+#include <QList>
+#include <QMultiHash>
 #include <QSet>
 #include <QSettings>
 #include <QStringList>
@@ -27,6 +29,11 @@ public:
     // is then incremented). Returns false on error.
     bool upsert(const TtTask &task, const TtProject &project,
                 const bb::pim::notebook::NotebookId &folder, int *moved, QString *log);
+    // Deletes copies of the given list's notes that a failed move left behind.
+    // Only entries that are not in use by SyncBerry and whose title and text are
+    // exactly what SyncBerry wrote are deleted. Returns how many were deleted.
+    int cleanLeftovers(const QList<TtTask> &tasks, const TtProject &project,
+                       const bb::pim::notebook::NotebookId &taskFolder, QString *log);
     // Tasks of the given lists that are no longer returned by TickTick
     // (completed or deleted there) are marked completed in Remember.
     int completeMissing(const QSet<QString> &fetchedProjects, const QSet<QString> &seenTasks);
@@ -38,6 +45,8 @@ private:
     bb::pim::notebook::Notebook notesFolder() const;
     bool isPlaced(const bb::pim::notebook::NotebookEntryId &id,
                   const bb::pim::notebook::NotebookId &folder, bool isNote) const;
+    bool removeEntry(const bb::pim::notebook::NotebookEntryId &id, QString *log);
+    QSet<QString> mappedEntryIds();
     bb::pim::notebook::NotebookService *m_service;
     QSettings m_settings;
 };

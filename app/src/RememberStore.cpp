@@ -65,7 +65,7 @@ NotebookId RememberStore::folderFor(const TtProject &project, QString *log)
     return nb.id();
 }
 
-static void fillEntry(NotebookEntry *entry, const TtTask &task, const TtProject &project, bool isNote)
+static QString entryText(const TtTask &task, const TtProject &project, bool isNote)
 {
     QString text = task.text;
     // The notebook API has no tag setter, so tags become a searchable "#tag" line.
@@ -73,8 +73,44 @@ static void fillEntry(NotebookEntry *entry, const TtTask &task, const TtProject 
         text += QString(text.isEmpty() ? "#" : "\n\n#") + task.tags.join(" #");
     if (isNote)
         text += QString::fromUtf8("\n\n\xE2\x80\x94 TickTick: ") + project.name;
+    return text;
+}
+
+static bool sameText(const NotebookEntry &entry, const QString &title, const QString &text)
+{
+    return entry.title().simplified() == title.simplified()
+        && entry.description().plainText().simplified() == text.simplified();
+}
+
+// Deletes an entry SyncBerry wrote. An entry that is already gone counts as deleted.
+bool RememberStore::removeEntry(const NotebookEntryId &id, QString *log)
+{
+    const NotebookEntry e = m_service->notebookEntry(id);
+    if (!e.isValid())
+        return true;
+    const NotebookServiceResult::Type r = m_service->deleteNotebookEntry(id);
+    if (r == NotebookServiceResult::Success || !m_service->notebookEntry(id).isValid())
+        return true;
+    *log += QString::fromUtf8("A régi példány nem törölhető (hiba %1, mappa %2): %3\n")
+                .arg(int(r)).arg(e.parentNotebookId().toString(), e.title());
+    return false;
+}
+
+QSet<QString> RememberStore::mappedEntryIds()
+{
+    QSet<QString> ids;
+    m_settings.beginGroup("entry");
+    const QStringList keys = m_settings.childKeys();
+    for (int i = 0; i < keys.size(); ++i)
+        ids.insert(m_settings.value(keys.at(i)).toString().section('|', 0, 0));
+    m_settings.endGroup();
+    return ids;
+}
+
+static void fillEntry(NotebookEntry *entry, const TtTask &task, const TtProject &project, bool isNote)
+{
     NotebookEntryDescription desc;
-    desc.setText(text);
+    desc.setText(entryText(task, project, isNote));
 
     entry->setTitle(task.title);
     entry->setDescription(desc);
@@ -108,14 +144,34 @@ bool RememberStore::upsert(const TtTask &task, const TtProject &project,
     else
         r = m_service->addNotebookEntry(&entry, folder);
 
-    if (misplaced && (r != NotebookServiceResult::Success || !isPlaced(entry.id(), folder, isNote))) {
+    const NotebookEntryId oldId = entry.id();
+    bool placed = !misplaced || (r == NotebookServiceResult::Success && isPlaced(oldId, folder, isNote));
+    if (!placed && !m_service->notebookEntry(oldId).isValid()) {
+        // The move gave the entry a new id: find it instead of writing a second one.
+        const QSet<QString> mapped = mappedEntryIds();
+        NotebookEntryFilter f;
+        f.setParentNotebookId(folder);
+        const QList<NotebookEntry> inFolder = m_service->notebookEntries(f);
+        for (int i = 0; i < inFolder.size() && !placed; ++i) {
+            const NotebookEntry e = m_service->notebookEntry(inFolder.at(i).id());
+            if (e.isValid() && !mapped.contains(e.id().toString())
+                    && sameText(e, task.title, entryText(task, project, isNote))) {
+                entry = e;
+                r = NotebookServiceResult::Success;
+                placed = true;
+            }
+        }
+    }
+    // Recreate an entry at most once per folder, so that a folder id that reads
+    // back differently can never produce a new copy at every sync.
+    const QString recreatedKey = "recreated/" + task.id;
+    if (!placed && m_settings.value(recreatedKey).toString() != folder.toString()) {
         // Remember refused the move: write a new entry, then delete the old one
         // (created by an earlier sync). Files attached on the phone would be lost.
         if (!entry.attachments().isEmpty()) {
             *log += QString::fromUtf8("Nem helyezhető át, mert csatolmánya van: %1\n").arg(task.title);
             return false;
         }
-        const NotebookEntryId oldId = entry.id();
         NotebookEntry fresh;
         fillEntry(&fresh, task, project, isNote);
         if (entry.reminderTime().isValid())
@@ -123,8 +179,10 @@ bool RememberStore::upsert(const TtTask &task, const TtProject &project,
         r = m_service->addNotebookEntry(&fresh, folder);
         if (r == NotebookServiceResult::Success) {
             entry = fresh;
-            if (m_service->deleteNotebookEntry(oldId) != NotebookServiceResult::Success)
-                *log += QString::fromUtf8("A régi példány nem törölhető: %1\n").arg(task.title);
+            placed = true;
+            m_settings.setValue(recreatedKey, folder.toString());
+            if (!removeEntry(oldId, log))
+                m_settings.setValue("stale/" + task.id, oldId.toString()); // retried in cleanLeftovers()
         }
     }
     if (r != NotebookServiceResult::Success) {
@@ -132,9 +190,69 @@ bool RememberStore::upsert(const TtTask &task, const TtProject &project,
         return false;
     }
     m_settings.setValue(key, entry.id().toString() + "|" + project.id);
-    if (misplaced)
+    if (misplaced && placed)
         ++*moved;
     return true;
+}
+
+int RememberStore::cleanLeftovers(const QList<TtTask> &tasks, const TtProject &project,
+                                  const NotebookId &taskFolder, QString *log)
+{
+    int deleted = 0;
+    const QSet<QString> mapped = mappedEntryIds();
+    QSet<QString> skip = mapped; // in use, or already tried below
+    QMultiHash<QString, int> notesByTitle;
+    for (int i = 0; i < tasks.size(); ++i) {
+        const QString staleKey = "stale/" + tasks.at(i).id;
+        const QString stale = m_settings.value(staleKey).toString();
+        if (!stale.isEmpty() && !mapped.contains(stale)) {
+            skip.insert(stale);
+            if (removeEntry(NotebookEntryId(stale), log)) {
+                m_settings.remove(staleKey);
+                ++deleted;
+            }
+        }
+        if (project.isNote || tasks.at(i).isNote)
+            notesByTitle.insert(tasks.at(i).title.simplified(), i);
+    }
+    if (notesByTitle.isEmpty())
+        return deleted;
+
+    QList<NotebookId> folders;
+    folders << notesFolder().id();
+    if (!project.isNote && taskFolder.toString() != folders.at(0).toString())
+        folders << taskFolder;
+    for (int k = 0; k < folders.size(); ++k) {
+        const bool inTaskFolder = k == 1;
+        int unsure = 0;
+        NotebookEntryFilter f;
+        f.setParentNotebookId(folders.at(k));
+        const QList<NotebookEntry> entries = m_service->notebookEntries(f);
+        for (int i = 0; i < entries.size(); ++i) {
+            const QList<int> candidates = notesByTitle.values(entries.at(i).title().simplified());
+            if (candidates.isEmpty() || skip.contains(entries.at(i).id().toString()))
+                continue;
+            const NotebookEntry e = m_service->notebookEntry(entries.at(i).id());
+            bool ours = false;
+            for (int c = 0; c < candidates.size() && !ours; ++c) {
+                const TtTask &t = tasks.at(candidates.at(c));
+                // The note form ends with the "TickTick: <list>" line. Up to 0.1.3 the
+                // task folder got the bare text; an empty one would prove nothing.
+                ours = sameText(e, t.title, entryText(t, project, true))
+                    || (inTaskFolder && !t.text.simplified().isEmpty() && sameText(e, t.title, t.text));
+            }
+            if (ours && e.attachments().isEmpty()) {
+                if (removeEntry(e.id(), log))
+                    ++deleted;
+            } else if (inTaskFolder || e.description().plainText().contains(QString::fromUtf8("\xE2\x80\x94 TickTick: "))) {
+                ++unsure;
+            }
+        }
+        if (unsure)
+            *log += QString::fromUtf8("%1 azonos című, de eltérő bejegyzés maradt itt: %2\n")
+                        .arg(unsure).arg(m_service->notebook(folders.at(k)).name());
+    }
+    return deleted;
 }
 
 int RememberStore::completeMissing(const QSet<QString> &fetchedProjects, const QSet<QString> &seenTasks)
