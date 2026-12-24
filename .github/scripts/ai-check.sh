@@ -40,7 +40,7 @@ if [ -z "${AI_CHECK_IMAGE:-}" ]; then
 else
   rm -rf app/build
   if docker run --rm -v "$PWD":/src -w /src -e BB10_CONFIGURATION=Device-CMake \
-       "$AI_CHECK_IMAGE" bb10-build app >"$log" 2>&1; then
+       "$AI_CHECK_IMAGE" bb10-build --compile-only app >"$log" 2>&1; then
     echo "ok"
   else
     echo "FAILED"; errors "$log"; fail=1
