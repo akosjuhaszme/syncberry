@@ -4,14 +4,13 @@
 #include <QRegExp>
 #include <bb/pim/notebook/Notebook>
 #include <bb/pim/notebook/NotebookEntry>
-#include <bb/pim/notebook/NotebookEntryConstraint>
 #include <bb/pim/notebook/NotebookEntryDescription>
 #include <bb/pim/notebook/NotebookEntryFilter>
 
 using namespace bb::pim::notebook;
 
 static const char *kFolderPrefix = "TickTick: ";
-static const char *kCopySuffix = " (telefonos változat)";
+static const char *kCopySuffix = " (phone version)";
 // Value of "hidden/<task id>" for a task to be deleted in TickTick; other values: leave it there.
 static const char *kDelete = "delete";
 
@@ -64,11 +63,11 @@ NotebookId RememberStore::folderFor(const TtProject &project, QString *log)
     const NotebookServiceResult::Type r =
         m_service->addNotebook(&nb, m_service->defaultNotebook().id().accountKey());
     if (r != NotebookServiceResult::Success) {
-        *log += QString("Nem sikerült mappát létrehozni: %1 (hiba %2)\n").arg(wanted).arg(int(r));
+        *log += QString("Could not create the folder: %1 (error %2)\n").arg(wanted).arg(int(r));
         return NotebookId();
     }
     m_settings.setValue(key, nb.id().toString());
-    *log += "Új mappa: " + wanted + "\n";
+    *log += "New folder: " + wanted + "\n";
     return nb.id();
 }
 
@@ -107,10 +106,10 @@ static QString textInfo(const NotebookEntry &entry)
     const NotebookEntryDescription d = entry.description();
     const bool html = d.type() == NotebookEntryDescription::HTML;
     const int read = entryPlainText(entry).size();
-    QString s = QString::fromUtf8("Szöveg a telefonon: %1 karakter (%2: %3, sima: %4): %5\n")
-                    .arg(read).arg(html ? "HTML" : "nem HTML").arg(d.text().size()).arg(d.plainText().size()).arg(entry.title());
+    QString s = QString::fromUtf8("Text on the phone: %1 characters (%2: %3, plain: %4): %5\n")
+                    .arg(read).arg(html ? "HTML" : "not HTML").arg(d.text().size()).arg(d.plainText().size()).arg(entry.title());
     if (html && !read)
-        s += QString::fromUtf8("Szerkezet: ") + ttHtmlSkeleton(d.text()).left(400) + "\n";
+        s += QString::fromUtf8("Structure: ") + ttHtmlSkeleton(d.text()).left(400) + "\n";
     return s;
 }
 
@@ -129,7 +128,7 @@ bool RememberStore::removeEntry(const NotebookEntryId &id, QString *log)
     const NotebookServiceResult::Type r = m_service->deleteNotebookEntry(id);
     if (r == NotebookServiceResult::Success || !m_service->notebookEntry(id).isValid())
         return true;
-    *log += QString::fromUtf8("A régi példány nem törölhető (hiba %1, mappa %2): %3\n")
+    *log += QString::fromUtf8("The old copy cannot be deleted (error %1, folder %2): %3\n")
                 .arg(int(r)).arg(e.parentNotebookId().toString(), e.title());
     return false;
 }
@@ -283,7 +282,7 @@ void RememberStore::unlinkReused(QString *log)
         }
         if (used.contains(id) || isOtherEntry(e, base(keys.at(i)))) {
             unlink(keys.at(i), true);
-            *log += QString::fromUtf8("Másik TickTick-feladathoz tartozó bejegyzés, leválasztva: %1\n").arg(e.title());
+            *log += QString::fromUtf8("Entry of another TickTick task, unlinked: %1\n").arg(e.title());
         } else {
             used.insert(id);
         }
@@ -359,31 +358,31 @@ QStringList RememberStore::collectEdit(const EntryData &phone, const EntryData &
             if (!task.tags.isEmpty() && text.endsWith(added))
                 newBody = cleaned(text.left(text.size() - added.size()));
             else if (!task.tags.isEmpty())
-                refused << QString::fromUtf8("szöveg");
+                refused << QString::fromUtf8("text");
         }
         body = newBody.simplified() != task.text.simplified();
         tags = newTags.join(" ") != task.tags.join(" ");
         // All line breaks gone means that Remember changed the text, not the user.
         const bool flattened = task.text.count('\n') > 1 && !newBody.isEmpty() && !newBody.contains('\n');
         if (refused.isEmpty() && body && (!task.textEditable || flattened))
-            refused << QString::fromUtf8("szöveg");
+            refused << QString::fromUtf8("text");
         else if (tags && !m_writable.contains("tags"))
-            refused << QString::fromUtf8("címke");
+            refused << QString::fromUtf8("tags");
         if (!refused.isEmpty())
             body = tags = false;
     }
     if (title && phone.title.simplified().isEmpty())
-        refused << QString::fromUtf8("cím");
+        refused << QString::fromUtf8("title");
     if (due && (task.repeating || (!phone.due.isValid() && !m_writable.contains("cleardue"))))
-        refused << QString::fromUtf8("határidő");
+        refused << QString::fromUtf8("due date");
     if (!m_writable.contains("edit") || (task.hasItems && !m_writable.contains("checklist")))
-        return QStringList(QString::fromUtf8("szerkesztés"));
+        return QStringList(QString::fromUtf8("editing"));
 
     c->setTitle = title && !phone.title.simplified().isEmpty();
     c->title = phone.title.simplified();
     c->setText = body;
     c->text = newBody;
-    c->setDue = due && !refused.contains(QString::fromUtf8("határidő"));
+    c->setDue = due && !refused.contains(QString::fromUtf8("due date"));
     c->due = phone.due;
     c->setTags = tags;
     for (int i = 0; i < newTags.size(); ++i) {
@@ -404,9 +403,9 @@ bool RememberStore::saveCopy(const EntryData &phone, bool isNote, const Notebook
     fillEntry(&entry, copy, isNote);
     const NotebookServiceResult::Type r = m_service->addNotebookEntry(&entry, folder);
     if (r == NotebookServiceResult::Success)
-        *log += QString::fromUtf8("Mindkét oldalon változott, a telefonos változatot másolatként megőriztem: %1\n").arg(phone.title);
+        *log += QString::fromUtf8("Changed on both sides, the phone's version was kept as a copy: %1\n").arg(phone.title);
     else
-        *log += QString::fromUtf8("Mindkét oldalon változott, és a másolat nem sikerült (hiba %1), ezért nem írtam felül: %2\n")
+        *log += QString::fromUtf8("Changed on both sides and copying failed (error %1), so it was not overwritten: %2\n")
                     .arg(int(r)).arg(phone.title);
     return r == NotebookServiceResult::Success;
 }
@@ -444,7 +443,7 @@ bool RememberStore::upsert(const TtTask &task, const TtProject &project,
             m_settings.setValue(hiddenKey, true);
             unlink(task.id, false);
             ++changes->deleted;
-            *log += QString::fromUtf8("Hasonló bejegyzés van a telefonon, ezért a TickTickben megmarad: %1\n").arg(task.title);
+            *log += QString::fromUtf8("There is a similar entry on the phone, so it stays in TickTick: %1\n").arg(task.title);
             return true;
         } else if (known.value("tt").toString() == ttFingerprint(task)) {
             m_settings.setValue(hiddenKey, QString(kDelete));
@@ -454,7 +453,7 @@ bool RememberStore::upsert(const TtTask &task, const TtProject &project,
             changes->toSend << c;
             return true;
         } else {
-            *log += QString::fromUtf8("A telefonon törölted, de közben változott a TickTickben, ezért visszahoztam: %1\n").arg(task.title);
+            *log += QString::fromUtf8("Deleted on the phone but changed in TickTick meanwhile, so it was brought back: %1\n").arg(task.title);
             forget(task.id);
             known.clear();
         }
@@ -489,7 +488,7 @@ bool RememberStore::upsert(const TtTask &task, const TtProject &project,
                 const QStringList refused = collectEdit(phone, last, task, isNote, &c);
                 if (!refused.isEmpty()) {
                     ++changes->kept;
-                    *log += QString::fromUtf8("Csak a telefonon marad (%1): %2\n").arg(refused.join(", "), phone.title);
+                    *log += QString::fromUtf8("Stays on the phone only (%1): %2\n").arg(refused.join(", "), phone.title);
                 }
             }
             c.complete = ticked && !task.completed;
@@ -497,7 +496,7 @@ bool RememberStore::upsert(const TtTask &task, const TtProject &project,
                 c.taskId = task.id;
                 c.projectId = task.projectId;
                 c.label = task.title.simplified().isEmpty()
-                    ? QString::fromUtf8("(eddig cím nélkül) ") + phone.title : task.title;
+                    ? QString::fromUtf8("(untitled until now) ") + phone.title : task.title;
                 c.expected = fingerprint;
                 changes->toSend << c;
             }
@@ -514,7 +513,7 @@ bool RememberStore::upsert(const TtTask &task, const TtProject &project,
                 saveBase(task.id, phone, known.value("tt").toString());
             }
             if (ticked && !task.completed)
-                *log += QString::fromUtf8("A telefonon kipipáltad, de közben változott a TickTickben, ezért nyitva maradt: %1\n").arg(task.title);
+                *log += QString::fromUtf8("Completed on the phone but changed in TickTick meanwhile, so it stays open: %1\n").arg(task.title);
         }
     }
 
@@ -550,7 +549,7 @@ bool RememberStore::upsert(const TtTask &task, const TtProject &project,
         // Remember refused the move: write a new entry, then delete the old one
         // (created by an earlier sync). Files attached on the phone would be lost.
         if (!entry.attachments().isEmpty()) {
-            *log += QString::fromUtf8("Nem helyezhető át, mert csatolmánya van: %1\n").arg(task.title);
+            *log += QString::fromUtf8("Cannot be moved because it has attachments: %1\n").arg(task.title);
             return false;
         }
         NotebookEntry fresh;
@@ -568,7 +567,7 @@ bool RememberStore::upsert(const TtTask &task, const TtProject &project,
         }
     }
     if (r != NotebookServiceResult::Success) {
-        *log += QString("Hiba (%1) ennél: %2\n").arg(int(r)).arg(task.title);
+        *log += QString("Error (%1) at: %2\n").arg(int(r)).arg(task.title);
         return false;
     }
     link(task.id, entry.id().toString(), project.id);
@@ -635,7 +634,7 @@ int RememberStore::cleanLeftovers(const QList<TtTask> &tasks, const TtProject &p
             }
         }
         if (unsure)
-            *log += QString::fromUtf8("%1 azonos című, de eltérő bejegyzés maradt itt: %2\n")
+            *log += QString::fromUtf8("%1 entries with the same title but other content were left in: %2\n")
                         .arg(unsure).arg(m_service->notebook(folders.at(k)).name());
     }
     return deleted;
@@ -647,7 +646,7 @@ TtChange RememberStore::deletion(const QString &taskId, const QString &projectId
     TtChange c;
     c.taskId = taskId;
     c.projectId = projectId;
-    c.label = title.simplified().isEmpty() ? QString::fromUtf8("(cím nélkül)") : title;
+    c.label = title.simplified().isEmpty() ? QString::fromUtf8("(untitled)") : title;
     c.remove = true;
     c.ask = m_settings.contains("unsure/" + taskId)
         || (b.value("title").toString().simplified().isEmpty() && b.value("text").toString().simplified().isEmpty());
@@ -742,19 +741,19 @@ bool RememberStore::deleteEntry(const QString &taskId, QString *log)
     const NotebookEntry e = m_service->notebookEntry(
         NotebookEntryId(m_settings.value("entry/" + taskId).toString().section('|', 0, 0)));
     if (e.isValid() && !sameContent(dataOf(e), dataOf(base(taskId)))) {
-        *log += QString::fromUtf8("A TickTickben törölted, de a telefonon közben átírtad, ezért itt megmarad: %1\n").arg(e.title());
+        *log += QString::fromUtf8("Deleted in TickTick but edited on the phone meanwhile, so it stays here: %1\n").arg(e.title());
         forget(taskId);
         return false;
     }
     if (e.isValid() && !e.attachments().isEmpty()) {
-        *log += QString::fromUtf8("A TickTickben törölted, de csatolmánya van a telefonon, ezért csak késznek jelöltem: %1\n").arg(e.title());
+        *log += QString::fromUtf8("Deleted in TickTick but it has attachments on the phone, so it was only marked completed: %1\n").arg(e.title());
         completeEntry(taskId);
         return false;
     }
     const QString title = e.title();
     if (e.isValid() && !removeEntry(e.id(), log))
         return false;
-    *log += QString::fromUtf8("A TickTickben törölted, a telefonról is töröltem: %1\n").arg(title);
+    *log += QString::fromUtf8("Deleted in TickTick, deleted from the phone too: %1\n").arg(title);
     forget(taskId);
     return true;
 }
@@ -871,45 +870,6 @@ int RememberStore::restoreDeleted()
     return ids.size();
 }
 
-void RememberStore::tagProbe(QString *log) const
-{
-    const QString tag = "probacimke";
-    int found = 0;
-    const QList<Notebook> books = m_service->notebooks();
-    for (int k = 0; k < books.size(); ++k) {
-        NotebookEntryFilter f;
-        f.setParentNotebookId(books.at(k).id());
-        const QList<NotebookEntry> entries = m_service->notebookEntries(f);
-        for (int i = 0; i < entries.size(); ++i) {
-            if (entries.at(i).title().simplified().toLower() != QString::fromUtf8("címkepróba"))
-                continue;
-            ++found;
-            const NotebookEntry e = m_service->notebookEntry(entries.at(i).id());
-            const NotebookEntryDescription d = e.description();
-            *log += QString::fromUtf8("Címkepróba: mappa %1, a mappa %2 címkét, leírás típusa %3, a címke %4 a leírásban, szövege: [%5]\n")
-                        .arg(books.at(k).id().toString(),
-                             books.at(k).hasNotebookEntryConstraint(NotebookEntryConstraint::TagsNotSupported)
-                                 ? QString("nem enged") : QString("enged"),
-                             d.type() == NotebookEntryDescription::HTML ? QString("HTML") : QString("sima"),
-                             d.text().contains(tag) ? QString("benne van") : QString("nincs"), entryPlainText(e).left(300));
-        }
-    }
-    if (!found) {
-        *log += QString::fromUtf8("Címkepróba: nincs „címkepróba” című bejegyzés. Hozz létre egyet a Rememberben, "
-                                  "tedd rá a „probacimke” címkét, és próbáld újra.\n");
-        return;
-    }
-    // Does Remember's own search know about tags?
-    NotebookEntryFilter f;
-    f.setSearchString(tag);
-    const QList<NotebookEntry> hits = m_service->notebookEntries(f);
-    bool hit = false;
-    for (int i = 0; i < hits.size(); ++i)
-        hit = hit || hits.at(i).title().simplified().toLower() == QString::fromUtf8("címkepróba");
-    *log += QString::fromUtf8("Címkepróba: a „probacimke” keresés %1 bejegyzést talált, a próbabejegyzés %2.\n")
-                .arg(hits.size()).arg(hit ? QString::fromUtf8("köztük van") : QString::fromUtf8("nincs köztük"));
-}
-
 void RememberStore::removeSpikeFolder(QString *log)
 {
     const QList<Notebook> books = m_service->notebooks();
@@ -922,8 +882,8 @@ void RememberStore::removeSpikeFolder(QString *log)
         for (int j = 0; j < entries.size(); ++j)
             m_service->deleteNotebookEntry(entries.at(j).id());
         const NotebookServiceResult::Type r = m_service->deleteNotebook(books.at(i).id());
-        *log += QString("Próbamappa törlése (%1 bejegyzés): %2\n")
-                    .arg(entries.size()).arg(r == NotebookServiceResult::Success ? "kész" : "nem sikerült");
+        *log += QString("Test folder deleted (%1 entries): %2\n")
+                    .arg(entries.size()).arg(r == NotebookServiceResult::Success ? "done" : "failed");
     }
     // The spike also wrote one note into the built-in Notes folder.
     const Notebook notes = notesFolder();

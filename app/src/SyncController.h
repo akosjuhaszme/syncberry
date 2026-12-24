@@ -64,7 +64,6 @@ public:
     Q_INVOKABLE void disableWriteBack();
     Q_INVOKABLE void sendPending();
     Q_INVOKABLE void restoreDeleted();
-    Q_INVOKABLE void tagProbe();
     Q_INVOKABLE void setToken(const QString &token);
     Q_INVOKABLE void clearToken();
     Q_INVOKABLE void copyLog();

@@ -11,6 +11,7 @@
 #include <QtCore/QtConcurrentRun>
 #include <bb/data/JsonDataAccess>
 #include <bb/system/Clipboard>
+#include <unistd.h>
 
 using namespace bb::pim::notebook;
 
@@ -18,6 +19,7 @@ static const char *kApiHost = "api.ticktick.com";
 static const char *kApiBase = "/open/v1";
 static const char *kCaFile = "app/native/assets/cacert.pem";
 static const int kLogLines = 200;
+static const unsigned kRetryDelay = 2; // seconds
 
 static const int kMaxUnapproved = 5;
 static const int kMaxDeletes = 3;
@@ -45,8 +47,16 @@ static TlsHttpResult runRequest(const char *method, const QString &path, const Q
     headers.push_back("Authorization: Bearer " + std::string(token.constData(), token.size()));
     headers.push_back("Accept: application/json");
     headers.push_back("User-Agent: SyncBerry/" SYNCBERRY_VERSION " (BlackBerry 10)");
-    return tlsHttpRequest(method, kApiHost, std::string((QString::fromLatin1(kApiBase) + path).toUtf8().constData()),
-                          headers, std::string(json.constData(), json.size()), caFile().constData(), 30000);
+    const std::string url((QString::fromLatin1(kApiBase) + path).toUtf8().constData());
+    const std::string body(json.constData(), json.size());
+    const std::string ca(caFile().constData());
+    TlsHttpResult r = tlsHttpRequest(method, kApiHost, url, headers, body, ca, 30000);
+    // TickTick sometimes answers 500 for a moment. Only reading is safe to repeat.
+    if (r.error.empty() && r.status >= 500 && r.status <= 599 && qstrcmp(method, "GET") == 0) {
+        sleep(kRetryDelay);
+        r = tlsHttpRequest(method, kApiHost, url, headers, body, ca, 30000);
+    }
+    return r;
 }
 
 static TlsHttpResult runGet(const QString &path, const QByteArray &token)
@@ -75,9 +85,9 @@ static QList<TtWriteResult> runChanges(const QList<TtChange> &list, bool canDele
     for (int i = 0; i < list.size(); ++i) {
         TtWriteResult r;
         if (damaged && list.at(i).isEdit())
-            r.message = QString::fromUtf8("a szerkesztés leállt az előző hiba miatt");
+            r.message = QString::fromUtf8("editing stopped because of the previous error");
         else if (list.at(i).remove && !canDelete)
-            r.message = QString::fromUtf8("a törlés nem ment át az írási próbán");
+            r.message = QString::fromUtf8("deleting did not pass the write test");
         else
             r = ttWriteChange(&http, list.at(i));
         damaged = damaged || r.damaged;
@@ -141,16 +151,16 @@ SyncController::SyncController(Mode mode, QObject *parent)
     m_store.setWritable(writable());
     loadLog();
     if (!m_tlsReady)
-        append(QString::fromUtf8("Hiba: a TLS könyvtár nem indult el."));
+        append(QString::fromUtf8("Error: the TLS library did not start."));
     else if (!QFile::exists(QFile::decodeName(caFile())))
-        append(QString::fromUtf8("Hiba: hiányzik a tanúsítványfájl."));
+        append(QString::fromUtf8("Error: the certificate file is missing."));
 
     if (m_mode == Background)
         return;
     m_pending = m_settings.value("pending").toInt();
     append("SyncBerry " SYNCBERRY_VERSION);
-    append(hasToken() ? "Token beállítva."
-                      : "Add meg a TickTick API tokent (TickTick web: Beállítások > Fiók > API Token).");
+    append(hasToken() ? "Token is set."
+                      : "Enter your TickTick API token (TickTick web: Settings > Account > API Token).");
 
     connect(&m_autoTimer, SIGNAL(timeout()), this, SLOT(onAutoSync()));
     m_autoTimer.start(5 * 60 * 1000);
@@ -184,7 +194,7 @@ void SyncController::onAutoSync()
     const int age = m_settings.value("lastRun").toDateTime().secsTo(QDateTime::currentDateTime());
     if (!hasToken() || !isDue() || (age >= 0 && age < interval(m_settings) * 60))
         return;
-    append(QString::fromUtf8("Automatikus szinkron indul."));
+    append(QString::fromUtf8("Automatic sync starting."));
     syncNow();
 }
 
@@ -195,14 +205,14 @@ void SyncController::syncInBackground()
     m_settings.setValue("lastWake", QDateTime::currentDateTime().toString("yyyy.MM.dd hh:mm"));
     m_settings.sync();
     if (!hasToken())
-        append(QString::fromUtf8("A háttérprogram elindult, de nincs token."));
+        append(QString::fromUtf8("Background program started, but there is no token."));
     else if (!isDue() && m_settings.value("timerStep", interval(m_settings)).toInt() >= interval(m_settings))
-        append(QString::fromUtf8("A háttérprogram elindult, de nemrég volt szinkron, ezért kihagyta."));
+        append(QString::fromUtf8("Background program started and skipped the sync, there was one recently."));
     if (hasToken() && isDue()) {
-        append(QString::fromUtf8("A háttérprogram elindult."));
+        append(QString::fromUtf8("Background program started."));
         const QString interrupted = m_settings.value("backgroundStarted").toString();
         if (!interrupted.isEmpty())
-            append(QString::fromUtf8("Az előző háttérszinkron félbeszakadt (indult: %1).").arg(interrupted));
+            append(QString::fromUtf8("The previous background sync was cut short (started %1).").arg(interrupted));
         m_settings.setValue("backgroundStarted", QDateTime::currentDateTime().toString("hh:mm:ss"));
         m_settings.sync();
         syncNow();
@@ -215,7 +225,7 @@ void SyncController::syncInBackground()
 
 void SyncController::abandon()
 {
-    append(QString::fromUtf8("A háttérszinkron túl sokáig tartott, leállítottam."));
+    append(QString::fromUtf8("The background sync took too long and was stopped."));
     m_settings.setValue("lastRun", QDateTime::currentDateTime());
     m_settings.remove("backgroundStarted");
     m_settings.sync();
@@ -270,7 +280,7 @@ void SyncController::setToken(const QString &token)
         return;
     m_settings.setValue("token", t);
     m_settings.sync();
-    append("Token elmentve.");
+    append("Token saved.");
     emit tokenChanged();
 }
 
@@ -279,7 +289,7 @@ void SyncController::clearToken()
     m_settings.remove("token");
     disableWriteBack();
     m_settings.remove("writeTest"); // another account has to pass the write test again
-    append("Token törölve.");
+    append("Token removed.");
     emit tokenChanged();
 }
 
@@ -311,18 +321,18 @@ void SyncController::enableWriteBack()
     if (writeBack() && writable().contains("edit")) {
         m_settings.sync();
         m_store.setWritable(writable());
-        append(QString::fromUtf8("Visszaírás bekapcsolva."));
+        append(QString::fromUtf8("Sending changes is on."));
         emit writeBackChanged();
         return;
     }
     if (!lock()) { // a sync now would copy the throwaway tasks to the phone
         m_settings.setValue("writeOff", true);
-        append(QString::fromUtf8("Épp fut egy szinkron a háttérben, próbáld újra egy perc múlva."));
+        append(QString::fromUtf8("A background sync is running, try again in a minute."));
         return;
     }
     m_busy = true;
     emit busyChanged();
-    append(QString::fromUtf8("Írási próba eldobható TickTick-feladatokkal..."));
+    append(QString::fromUtf8("Write test with throwaway TickTick tasks..."));
     QFutureWatcher<SelfTestResult> *w = new QFutureWatcher<SelfTestResult>(this);
     connect(w, SIGNAL(finished()), this, SLOT(onSelfTestDone()));
     w->setFuture(QtConcurrent::run(runSelfTest, m_settings.value("token").toString().toLatin1()));
@@ -337,12 +347,12 @@ void SyncController::onSelfTestDone()
         append(r.log.at(i));
     setWritable(r.works.contains("complete") ? r.works : QStringList());
     if (!writeBack())
-        append(QString::fromUtf8("A visszaírás kikapcsolva maradt."));
+        append(QString::fromUtf8("Sending changes stays off."));
     else if (r.works.contains("edit"))
-        append(QString::fromUtf8("Visszaírás bekapcsolva: a kipipálás, a szerkesztés%1 átmegy a TickTickbe.")
-                   .arg(QString::fromUtf8(r.works.contains("create") ? " és az új feladat is" : " is")));
+        append(QString::fromUtf8("Sending changes is on: completed%1 and edited tasks go to TickTick.")
+                   .arg(QString::fromUtf8(r.works.contains("create") ? ", new" : "")));
     else
-        append(QString::fromUtf8("Visszaírás bekapcsolva, de csak a kipipálás megy át, a szerkesztés nem volt biztonságos."));
+        append(QString::fromUtf8("Sending changes is on, but only for completed tasks: editing was not safe."));
     tlsHttpClose();
     m_settings.sync();
     unlock();
@@ -353,7 +363,7 @@ void SyncController::onSelfTestDone()
 void SyncController::disableWriteBack()
 {
     if (writeBack())
-        append(QString::fromUtf8("Visszaírás kikapcsolva."));
+        append(QString::fromUtf8("Sending changes is off."));
     m_pending = 0;
     m_settings.setValue("pending", 0);
     m_settings.setValue("writeOff", true); // keeps what the write test found
@@ -374,14 +384,7 @@ void SyncController::restoreDeleted()
 {
     if (m_busy)
         return;
-    append(QString::fromUtf8("%1 törölt bejegyzést hoz vissza a következő szinkron.").arg(m_store.restoreDeleted()));
-}
-
-void SyncController::tagProbe()
-{
-    QString log;
-    m_store.tagProbe(&log);
-    append(log.trimmed());
+    append(QString::fromUtf8("The next sync brings back %1 deleted entries.").arg(m_store.restoreDeleted()));
 }
 
 void SyncController::append(const QString &line)
@@ -434,7 +437,7 @@ void SyncController::copyLog()
     bb::system::Clipboard clipboard;
     clipboard.clear();
     clipboard.insert("text/plain", m_log.join("\n").toUtf8());
-    append("Napló a vágólapon.");
+    append("Log copied to the clipboard.");
 }
 
 void SyncController::get(const QString &path, const char *slot)
@@ -451,15 +454,15 @@ bool SyncController::checkReply(QObject *watcher, QByteArray *body)
     const TlsHttpResult r = w->result();
     *body = QByteArray(r.body.data(), int(r.body.size()));
     if (!r.tlsInfo.empty() && !m_tlsLogged) {
-        routine(QString::fromUtf8("Kapcsolat: ") + QString::fromUtf8(r.tlsInfo.c_str()));
+        routine(QString::fromUtf8("Connection: ") + QString::fromUtf8(r.tlsInfo.c_str()));
         m_tlsLogged = true;
     }
     if (!r.error.empty() || r.status != 200) {
-        append(QString("HTTP %1, hiba: %2").arg(r.status).arg(QString::fromUtf8(r.error.c_str())));
+        append(QString("HTTP %1, error: %2").arg(r.status).arg(QString::fromUtf8(r.error.c_str())));
         if (!body->isEmpty())
-            append(QString::fromUtf8("Válasz: ") + QString::fromUtf8(body->left(300)));
+            append(QString::fromUtf8("Answer: ") + QString::fromUtf8(body->left(300)));
         if (r.status == 401)
-            append(QString::fromUtf8("A token érvénytelen vagy lejárt: adj meg újat."));
+            append(QString::fromUtf8("The token is invalid or has expired: enter a new one."));
         return false;
     }
     return true;
@@ -470,16 +473,16 @@ void SyncController::syncNow()
     if (m_busy)
         return;
     if (!hasToken()) {
-        append("Előbb add meg a tokent.");
+        append("Enter the token first.");
         return;
     }
     if (!m_store.isReachable()) {
-        append(QString::fromUtf8("A Remember most nem elérhető, ezért nem szinkronizálok."));
+        append(QString::fromUtf8("Remember is not available now, so there was no sync."));
         return;
     }
     if (!lock()) {
-        append(QString::fromUtf8(m_mode == Background ? "Az app épp szinkronizál, a háttérprogram kihagyta."
-                                                      : "Épp fut egy szinkron a háttérben, próbáld újra egy perc múlva."));
+        append(QString::fromUtf8(m_mode == Background ? "The app is syncing, so the background program skipped it."
+                                                      : "A background sync is running, try again in a minute."));
         m_approved = 0;
         return;
     }
@@ -513,7 +516,7 @@ void SyncController::syncNow()
     }
 
     m_tlsLogged = false;
-    routine("Listák lekérése...");
+    routine("Loading lists...");
     get("/project", SLOT(onProjectsReply()));
 }
 
@@ -527,7 +530,7 @@ void SyncController::onProjectsReply()
     bb::data::JsonDataAccess json;
     const QVariant v = json.loadFromBuffer(body);
     if (json.hasError()) {
-        append("Hibás JSON a listáknál.");
+        append("Invalid JSON in the lists.");
         finish(false);
         return;
     }
@@ -545,9 +548,9 @@ void SyncController::onProjectsReply()
             continue;
         }
         m_queue << projects.at(i);
-        routine(QString(" - %1 (%2)").arg(projects.at(i).name, projects.at(i).isNote ? "jegyzet" : "feladat"));
+        routine(QString(" - %1 (%2)").arg(projects.at(i).name, projects.at(i).isNote ? "notes" : "tasks"));
     }
-    routine(QString("%1 lista (+ Inbox).").arg(m_queue.size() - 1));
+    routine(QString("%1 lists (+ Inbox).").arg(m_queue.size() - 1));
     fetchNextProject();
 }
 
@@ -558,9 +561,9 @@ void SyncController::fetchNextProject()
         for (QMap<QString, int>::const_iterator it = m_kinds.constBegin(); it != m_kinds.constEnd(); ++it)
             kinds << QString("%1: %2").arg(it.key()).arg(it.value());
         if (!kinds.isEmpty())
-            routine("TickTick típusok: " + kinds.join(", "));
+            routine("TickTick types: " + kinds.join(", "));
         if (m_changes.deleted)
-            append(QString::fromUtf8("%1 törölt bejegyzést nem hozok vissza, a TickTickben megmarad.").arg(m_changes.deleted));
+            append(QString::fromUtf8("%1 entries deleted on the phone stay in TickTick.").arg(m_changes.deleted));
         checkMissing();
         return;
     }
@@ -605,8 +608,8 @@ void SyncController::onMissingChecked()
     const bool many = tooManyDeletes(deleted.size(), m_store.mappedCount());
     if (many && deleted.size() > m_approved) {
         m_heldDeletes = deleted.size();
-        log += QString::fromUtf8("%1 feladatot töröltek a TickTickben. Ez sok egyszerre, ezért a telefonról "
-                                 "csak a jóváhagyásod után törlöm.\n").arg(deleted.size());
+        log += QString::fromUtf8("%1 tasks were deleted in TickTick. That is many at once, so they are "
+                                 "deleted from the phone only after you approve it.\n").arg(deleted.size());
     } else {
         if (many)
             m_approved -= deleted.size(); // the rest of the approval is for sendChanges()
@@ -614,10 +617,10 @@ void SyncController::onMissingChecked()
             m_store.deleteEntry(deleted.at(i), &log);
     }
     if (completed)
-        log += QString::fromUtf8("%1 feladat kész lett a TickTickben, a telefonon is késznek jelöltem.\n").arg(completed);
+        log += QString::fromUtf8("%1 tasks completed in TickTick, marked completed on the phone too.\n").arg(completed);
     if (unknown)
-        log += QString::fromUtf8("%1 feladat nincs a TickTick listáiban, de nem egyértelmű, mi lett vele (%2), "
-                                 "a telefonon marad.\n").arg(unknown).arg(detail);
+        log += QString::fromUtf8("%1 tasks are not in the TickTick lists, but it is unclear why (%2), "
+                                 "so they stay on the phone.\n").arg(unknown).arg(detail);
     if (!log.isEmpty())
         append(log.trimmed());
     collectNewAndSend();
@@ -639,7 +642,7 @@ void SyncController::onProjectDataReply()
 {
     QByteArray body;
     if (!checkReply(sender(), &body)) {
-        append("Kihagyva: " + m_current.name);
+        append("Skipped: " + m_current.name);
         ++m_errors;
         fetchNextProject();
         return;
@@ -647,7 +650,7 @@ void SyncController::onProjectDataReply()
     bb::data::JsonDataAccess json;
     const QVariant v = json.loadFromBuffer(body);
     if (json.hasError()) {
-        append("Hibás JSON: " + m_current.name);
+        append("Invalid JSON: " + m_current.name);
         ++m_errors;
         fetchNextProject();
         return;
@@ -664,7 +667,7 @@ void SyncController::onProjectDataReply()
     const NotebookId folder = m_store.folderFor(m_current, &log);
     if (!folder.isValid()) {
         append(log.trimmed());
-        append("Nincs célmappa: " + m_current.name);
+        append("No folder: " + m_current.name);
         ++m_errors;
         fetchNextProject();
         return;
@@ -676,7 +679,7 @@ void SyncController::onProjectDataReply()
         TtTask t = tasks.at(i);
         if (t.projectId.isEmpty())
             t.projectId = projectId;
-        ++m_kinds[t.kind.isEmpty() ? QString("nincs megadva") : t.kind];
+        ++m_kinds[t.kind.isEmpty() ? QString("not given") : t.kind];
         const bool isNote = m_current.isNote || t.isNote;
         if (isNote)
             ++noteCount;
@@ -693,14 +696,14 @@ void SyncController::onProjectDataReply()
     m_written += ok;
     if (!log.isEmpty())
         append(log.trimmed());
-    QString line = QString("%1: %2/%3 bejegyzés").arg(m_current.name).arg(ok).arg(tasks.size());
+    QString line = QString("%1: %2/%3 entries").arg(m_current.name).arg(ok).arg(tasks.size());
     if (noteCount)
-        line += QString(", ebből %1 jegyzet").arg(noteCount);
+        line += QString(", %1 of them notes").arg(noteCount);
     const int moved = m_changes.moved - movedBefore;
     if (moved)
-        line += QString(", áthelyezve: %1").arg(moved);
+        line += QString(", moved: %1").arg(moved);
     if (cleaned)
-        line += QString(", törölt régi példány: %1").arg(cleaned);
+        line += QString(", old copies deleted: %1").arg(cleaned);
     if (moved || cleaned || ok < tasks.size())
         append(line);
     else
@@ -727,12 +730,12 @@ void SyncController::sendChanges()
     emit writeBackChanged();
     if (!n || !allowed) {
         if (n && writeBack())
-            append(QString::fromUtf8("%1 változás vár (ebből %2 régebbi új feladat, %3 törlés), csak a jóváhagyásod után küldöm el.")
+            append(QString::fromUtf8("%1 changes are waiting for your approval (%2 older new tasks, %3 deletions).")
                        .arg(n).arg(older).arg(deletes.size()));
         else if (n)
-            append(QString::fromUtf8("%1 változás vár: a visszaírás ki van kapcsolva.").arg(n));
+            append(QString::fromUtf8("%1 changes are waiting: sending changes is off.").arg(n));
         if (!deletes.isEmpty())
-            append(QString::fromUtf8("A telefonon törölted, a TickTickből törlésre vár: ") + deletes.join(", "));
+            append(QString::fromUtf8("Deleted on the phone, waiting to be deleted in TickTick: ") + deletes.join(", "));
         finish(m_errors == 0);
         return;
     }
@@ -740,7 +743,7 @@ void SyncController::sendChanges()
         if (m_changes.toSend.at(i).isNew())
             m_store.aboutToCreate(m_changes.toSend.at(i));
     m_settings.sync(); // must not get lost if the system stops us while sending
-    append(QString::fromUtf8("%1 változás küldése a TickTickbe...").arg(n));
+    append(QString::fromUtf8("Sending %1 changes to TickTick...").arg(n));
     QFutureWatcher<QList<TtWriteResult> > *w = new QFutureWatcher<QList<TtWriteResult> >(this);
     connect(w, SIGNAL(finished()), this, SLOT(onChangesSent()));
     w->setFuture(QtConcurrent::run(runChanges, m_changes.toSend, writable().contains("delete"),
@@ -751,13 +754,13 @@ static QString editedFields(const TtChange &c)
 {
     QStringList f;
     if (c.setTitle)
-        f << QString::fromUtf8("cím");
+        f << QString::fromUtf8("title");
     if (c.setText)
-        f << QString::fromUtf8("szöveg");
+        f << QString::fromUtf8("text");
     if (c.setDue)
-        f << QString::fromUtf8("határidő");
+        f << QString::fromUtf8("due date");
     if (c.setTags)
-        f << QString::fromUtf8("címke");
+        f << QString::fromUtf8("tags");
     return f.join(", ");
 }
 
@@ -772,7 +775,7 @@ void SyncController::onChangesSent()
         const TtWriteResult &r = results.at(i);
         if (!r.createdId.isEmpty()) {
             m_store.created(c, r.createdId, r.fingerprint);
-            append(QString::fromUtf8("Új feladat a TickTickben (szöveg: %1 karakter, címke: %2): %3")
+            append(QString::fromUtf8("New task in TickTick (text: %1 characters, tags: %2): %3")
                        .arg(c.text.size()).arg(c.tags.size()).arg(c.label));
         } else if (r.rejected && c.isNew()) {
             m_store.createRejected(c);
@@ -781,25 +784,25 @@ void SyncController::onChangesSent()
         }
         if (r.edited) {
             m_store.editSent(c, r.fingerprint);
-            append(QString::fromUtf8("Átírva a TickTickben is (%1): %2").arg(editedFields(c), c.label));
+            append(QString::fromUtf8("Changed in TickTick too (%1): %2").arg(editedFields(c), c.label));
         }
         if (r.removed) {
             m_store.forget(c.taskId);
-            append(QString::fromUtf8("Törölve a TickTickből is: ") + c.label);
+            append(QString::fromUtf8("Deleted in TickTick too: ") + c.label);
         }
         if (r.completed) {
             m_store.completionSent(c.taskId);
-            append(QString::fromUtf8("Kész a TickTickben is: ") + c.label);
+            append(QString::fromUtf8("Completed in TickTick too: ") + c.label);
         }
         if (!r.message.isEmpty())
-            append(QString::fromUtf8("Nem ment át (%1): %2").arg(r.message, c.label));
+            append(QString::fromUtf8("Not sent (%1): %2").arg(r.message, c.label));
         damaged = damaged || r.damaged;
     }
     if (damaged) {
         QStringList works = writable();
         works.removeAll("edit");
         setWritable(works);
-        append(QString::fromUtf8("A szerkesztés visszaírását biztonságból kikapcsoltam."));
+        append(QString::fromUtf8("Sending edits was turned off to be safe."));
     }
     finish(m_errors == 0);
 }
@@ -815,11 +818,11 @@ void SyncController::finish(bool ok)
         m_settings.setValue("lastSync", shown);
         if (m_mode == Background)
             m_settings.setValue("lastBackground", shown);
-        append(QString::fromUtf8(m_mode == Background ? "Háttérszinkron kész: %1 bejegyzés ellenőrizve, %2 mp."
-                                                      : "Kész: %1 bejegyzés ellenőrizve, %2 mp.")
+        append(QString::fromUtf8(m_mode == Background ? "Background sync done: %1 entries checked, %2 s."
+                                                      : "Done: %1 entries checked, %2 s.")
                    .arg(m_written).arg(m_started.elapsed() / 1000));
     } else {
-        append(QString("Befejezve hibákkal (%1).").arg(m_errors));
+        append(QString("Finished with errors (%1).").arg(m_errors));
     }
     if (m_mode == Background) {
         m_settings.remove("backgroundStarted");

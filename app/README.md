@@ -1,23 +1,21 @@
-# SyncBerry (v0.4)
+# SyncBerry (v0.5): how the sync behaves
 
-TickTick → BlackBerry 10 Remember, natív Cascades app. Visszafelé a kipipálás, a szerkesztés, a törlés és az új feladat megy.
+TickTick ↔ BlackBerry 10 Remember, native Cascades app.
 
-- Belépés: TickTick személyes API token (web: Beállítások > Fiók > API Token), az app a telefonon tárolja.
-- Feladatlisták → saját Remember mappák („TickTick: <lista>”), NOTE típusú listák és a feladatlistákban lévő egyes jegyzetek (task `kind` = `NOTE`) → gyári „Unfiled Entries - Notes” mappa. A korábban feladatként áthozott jegyzeteket a következő szinkron áthelyezi.
-- Címkék → `#címke` sor a bejegyzés szövegének végén (a BB10 notebook API-ban nincs címkekezelés).
-- A TickTickben kész feladat a Rememberben is kész lesz, a TickTickben törölt feladat a Rememberből is törlődik. Kivétel: amit közben a telefonon átírtál, az megmarad; amihez a telefonon csatolmány tartozik, az csak kész lesz; a már kész bejegyzés a telefonon marad.
-- Törlés a telefonon (bekapcsolt visszaírással): a feladat a TickTickből is törlődik, kész feladatnál is. Ha közben a TickTickben változott, visszajön a telefonra. Háromnál több törlésnél, ha egyszerre legalább a fele eltűnne, ismétlődő feladatnál és bizonytalan esetben jóváhagyást kér. Jóváhagyás előtt a „Telefonon töröltek visszahozása” visszavonja. Ha van hasonló bejegyzés a telefonon, a TickTickben nem töröl.
-- Visszaírás (alapból kikapcsolva): a Rememberben kipipált feladat a TickTickben is kész lesz, az átírt cím, szöveg, határidő és `#címke` is átmegy. Bekapcsoláskor az app eldobható feladatokon kipróbálja, mit enged a TickTick, és csak azt használja. A próba eredményét megjegyzi, ezért ki- és bekapcsoláskor vagy frissítés után nem hoz létre újabb próbafeladatot. Ötnél több változásnál jóváhagyást kér.
-- Új feladat: amit a Rememberben egy „TickTick: <lista>” mappába írsz, az a TickTick azonos listájába kerül. A visszaírás előtti időből ott maradt bejegyzésekhez jóváhagyást kér.
-- Címkézés a telefonon: a szöveg utolsó sorába csak `#címke` szavakat írj.
-- Ami nem megy vissza, az a telefonon marad: ellenőrzőlistás vagy leírásos feladat szövege, ismétlődő feladat kipipálása és határideje, emlékeztető, és az új bejegyzés a „TickTick: …” mappákon kívül.
-- Ha mindkét oldal változott, a TickTické nyer, a telefonos változat másolatként megmarad.
-- Háttérszinkron: alapból 30 percenként, bezárt app mellett is (15, 30, 60 perc vagy ki). A rendszer időzítője indítja a `syncberry-headless` programot, ami egy szinkron után kilép. Az időzítőt az app minden indításkor újra bejegyzi, ezért telepítés után egyszer meg kell nyitni. Ha jóváhagyásra váró változás van, értesítést küld, magától nem hagyja jóvá.
-- Napló: a telefonon, az app saját mappájában (`log.txt`), a háttérszinkron is ide ír.
-- „Címkepróba”: csak olvas, azt nézi meg, látszik-e egy Remember-címke a hivatalos API-n.
-- Első szinkronkor törli a próba-app „Remember Sync teszt” mappáját.
+- **Sign-in:** personal TickTick API token (web: Settings > Account > API Token), stored on the phone.
+- **Folders:** task lists get their own Remember folders (`TickTick: <list>`). NOTE lists, and single notes in task lists (task `kind` = `NOTE`), go into the built-in "Unfiled Entries - Notes" folder.
+- **Tags:** a `#tag` line at the end of the entry's text, because the BB10 notebook API cannot handle tags. To tag on the phone, write only `#tag` words in the last line.
+- **From TickTick:** a completed task is completed in Remember too, and a deleted one is deleted. Exceptions: an entry you edited on the phone meanwhile stays, one with attachments is only marked completed, and one already completed stays.
+- **Sending changes** (off by default): tasks completed in Remember, edited titles, texts, due dates and `#tags` go to TickTick. When you first turn it on, the app tries on throwaway tasks what TickTick allows and uses only that. The result is kept, so turning it off and on or updating the app creates no more test tasks. More than five changes at once need your approval.
+- **Deleting on the phone** (when sending is on): the task is deleted in TickTick too, also if it was completed. If it changed in TickTick meanwhile, it comes back to the phone. More than three deletions, at least half of everything at once, repeating tasks and unclear cases need your approval. Until then "Bring back entries deleted here" undoes it. If there is a similar entry on the phone, nothing is deleted in TickTick.
+- **New tasks:** what you write into a `TickTick: <list>` folder goes into that TickTick list. Entries that were there before need your approval.
+- **Stays on the phone:** the text of tasks with a checklist or description, completing a repeating task and its due date, reminders, and new entries outside the `TickTick: …` folders.
+- **Conflicts:** if both sides changed, TickTick wins and the phone's version is kept as a copy.
+- **Background sync:** every 30 minutes by default, also while the app is closed (15, 30, 60 minutes or off). A system timer starts `syncberry-headless`, which quits after one sync. Open the app once after an install, because that registers the timer. Changes waiting for approval cause a notification; the background program never approves them.
+- **Errors:** reading is repeated once if TickTick's server answers with a temporary error (HTTP 5xx). Writing is never repeated blindly.
+- **Log:** `log.txt` in the app's own folder on the phone, written by both programs.
 
-Build: `.github/workflows/remembersync.yml`. A bb10-build fordít, a csomagot a BlackBerry 10.3.1-es SDK készíti, mert a bb10-build csomagolója kihagyja a háttérprogramot.
+Build: `.github/workflows/remembersync.yml`. bb10-build compiles, and the BlackBerry 10.3.1 SDK makes the package, because bb10-build's packager leaves out the background program.
 
 ## TLS
 
