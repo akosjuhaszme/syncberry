@@ -28,8 +28,15 @@ jobs:
         env:
           BB10_CONFIGURATION: Device-CMake
         run: bb10-build app
-      - name: Show the package manifest
-        run: python3 -c "import zipfile,glob; z=zipfile.ZipFile(glob.glob('app/build/*.bar')[0]); print(z.read('META-INF/MANIFEST.MF').decode())"
+      - name: Check the package manifest
+        run: |
+          python3 - <<'EOF'
+          import glob, zipfile
+          manifest = zipfile.ZipFile(glob.glob('app/build/*.bar')[0]).read('META-INF/MANIFEST.MF').decode()
+          print(manifest)
+          # The packager only leaves out what it does not understand.
+          assert 'application.headless' in manifest and 'syncberry.headless' in manifest.replace('\r\n ', '').replace('\n ', ''), 'background program missing from the manifest'
+          EOF
       - uses: actions/upload-artifact@v4
         with:
           name: remembersync-dev-bar

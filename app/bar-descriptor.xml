@@ -3,6 +3,8 @@
     <id>com.github.akosjuhaszme.syncberry</id>
     <name>SyncBerry</name>
     <versionNumber>0.4.1</versionNumber>
+    <!-- Without this the packager silently drops entryPoint and invoke-target. -->
+    <platformVersion>10.3.0</platformVersion>
     <buildId>1</buildId>
     <author>akosjuhaszme</author>
     <initialWindow>
