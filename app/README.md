@@ -17,7 +17,7 @@ TickTick → BlackBerry 10 Remember, natív Cascades app. Visszafelé a kipipál
 - „Címkepróba”: csak olvas, azt nézi meg, látszik-e egy Remember-címke a hivatalos API-n.
 - Első szinkronkor törli a próba-app „Remember Sync teszt” mappáját.
 
-Build: `.github/workflows/remembersync.yml` (bb10-build, Device-CMake).
+Build: `.github/workflows/remembersync.yml`. A bb10-build fordít, a csomagot a BlackBerry 10.3.1-es SDK készíti, mert a bb10-build csomagolója kihagyja a háttérprogramot.
 
 ## TLS
 

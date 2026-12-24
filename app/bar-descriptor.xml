@@ -17,11 +17,13 @@
         <asset entryPointId="SyncBerryHeadless" path="build/cmake/arm/o.le-v7-g/syncberry-headless" type="Qnx/Elf">syncberry-headless</asset>
     </configuration>
     <entryPoint id="SyncBerryUi">
-        <name>SyncBerryUi</name>
+        <name>SyncBerry</name>
     </entryPoint>
     <entryPoint id="SyncBerryHeadless">
         <name>SyncBerryHeadless</name>
         <entryPointType>Qnx/Elf</entryPointType>
+        <!-- Up to 10 MB of memory; without a class the system allows only 3 MB. -->
+        <permission system="true">_sys_headless_large</permission>
     </entryPoint>
     <!-- Started by the timer that src/BackgroundTimer.cpp registers under this id. -->
     <invoke-target id="com.github.akosjuhaszme.syncberry.headless" system="false">
