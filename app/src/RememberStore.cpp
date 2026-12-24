@@ -207,6 +207,9 @@ static EntryData dataOf(const QVariantMap &base)
 void RememberStore::saveBase(const QString &taskId, const EntryData &phone, const QString &fingerprint)
 {
     QVariantMap m;
+    const QVariant created = base(taskId).value("created");
+    if (created.isValid())
+        m.insert("created", created);
     m.insert("title", phone.title);
     m.insert("text", phone.text);
     m.insert("due", ttFormatDate(phone.due));
@@ -214,6 +217,71 @@ void RememberStore::saveBase(const QString &taskId, const EntryData &phone, cons
     m.insert("tt", fingerprint);
     m.insert("v", 2); // 0.2.0 stored the API's own plain text
     m_settings.setValue("base/" + taskId, m);
+}
+
+void RememberStore::saveCreated(const QString &taskId, const NotebookEntry &entry)
+{
+    QVariantMap m = base(taskId);
+    const QString created = ttFormatDate(entry.creationDateTime());
+    if (!entry.isValid() || m.isEmpty() || m.value("created").toString() == created)
+        return;
+    m.insert("created", created);
+    m_settings.setValue("base/" + taskId, m);
+}
+
+// Keeps the list, so that completeMissing() can still forget the task.
+void RememberStore::unlink(const QString &taskId)
+{
+    const QString project = m_settings.value("entry/" + taskId).toString().section('|', 1);
+    m_settings.setValue("entry/" + taskId, "|" + project);
+}
+
+// An entry belongs to one task only: whoever had its id before had an entry that is gone.
+void RememberStore::link(const QString &taskId, const QString &entryId, const QString &projectId)
+{
+    m_settings.beginGroup("entry");
+    const QStringList keys = m_settings.childKeys();
+    m_settings.endGroup();
+    for (int i = 0; i < keys.size(); ++i)
+        if (keys.at(i) != taskId && m_settings.value("entry/" + keys.at(i)).toString().section('|', 0, 0) == entryId)
+            unlink(keys.at(i));
+    m_settings.setValue("entry/" + taskId, entryId + "|" + projectId);
+}
+
+// True if the entry was made at another time than the one SyncBerry knew and shares nothing with it.
+static bool isOtherEntry(const NotebookEntry &entry, const QVariantMap &base)
+{
+    const QString created = base.value("created").toString();
+    if (created.isEmpty() || created == ttFormatDate(entry.creationDateTime()))
+        return false;
+    const EntryData now = dataOf(entry), last = dataOf(base);
+    const QString title = now.title.simplified(), text = now.text.simplified();
+    return (title.isEmpty() || title != last.title.simplified())
+        && (text.isEmpty() || text != last.text.simplified());
+}
+
+void RememberStore::unlinkReused(QString *log)
+{
+    m_settings.beginGroup("entry");
+    const QStringList keys = m_settings.childKeys();
+    m_settings.endGroup();
+    QSet<QString> used;
+    for (int i = 0; i < keys.size(); ++i) {
+        const QString id = m_settings.value("entry/" + keys.at(i)).toString().section('|', 0, 0);
+        if (id.isEmpty())
+            continue;
+        const NotebookEntry e = m_service->notebookEntry(NotebookEntryId(id));
+        if (!e.isValid() || m_settings.contains("hidden/" + keys.at(i))) {
+            unlink(keys.at(i)); // the id is free, any other entry may get it during this sync
+            continue;
+        }
+        if (used.contains(id) || isOtherEntry(e, base(keys.at(i)))) {
+            unlink(keys.at(i));
+            *log += QString::fromUtf8("Másik TickTick-feladathoz tartozó bejegyzés, leválasztva: %1\n").arg(e.title());
+        } else {
+            used.insert(id);
+        }
+    }
 }
 
 // Moving an entry to another folder gives it a new id. Looks for it by content.
@@ -345,7 +413,7 @@ bool RememberStore::upsert(const TtTask &task, const TtProject &project,
     if (!m_settings.contains(key)) {
         const QString entryId = entryBeingCreated(task);
         if (!entryId.isEmpty()) {
-            m_settings.setValue(key, entryId + "|" + project.id);
+            link(task.id, entryId, project.id);
             m_settings.remove("creating/" + entryId);
         }
     }
@@ -364,10 +432,11 @@ bool RememberStore::upsert(const TtTask &task, const TtProject &project,
         entry = findMoved(known);
         if (!entry.isValid()) {
             m_settings.setValue("hidden/" + task.id, true);
+            unlink(task.id);
             ++changes->deleted;
             return true;
         }
-        m_settings.setValue(key, entry.id().toString() + "|" + project.id);
+        link(task.id, entry.id().toString(), project.id);
     }
     if (entry.isValid() && !known.isEmpty() && !known.contains("v")) {
         // An entry nobody touched since 0.2.0 must not look edited just because the text is read differently.
@@ -380,6 +449,7 @@ bool RememberStore::upsert(const TtTask &task, const TtProject &project,
             known = base(task.id);
         }
     }
+    saveCreated(task.id, entry);
     const bool exists = entry.isValid();
     const bool misplaced = exists && entry.parentNotebookId().toString() != folder.toString();
 
@@ -405,7 +475,8 @@ bool RememberStore::upsert(const TtTask &task, const TtProject &project,
             if (c.isEdit() || c.complete) {
                 c.taskId = task.id;
                 c.projectId = task.projectId;
-                c.label = task.title;
+                c.label = task.title.simplified().isEmpty()
+                    ? QString::fromUtf8("(eddig cím nélkül) ") + phone.title : task.title;
                 c.expected = fingerprint;
                 changes->toSend << c;
             }
@@ -465,12 +536,13 @@ bool RememberStore::upsert(const TtTask &task, const TtProject &project,
         fillEntry(&fresh, data, isNote);
         if (entry.reminderTime().isValid())
             fresh.setReminderTime(entry.reminderTime());
+        const bool oldExists = m_service->notebookEntry(oldId).isValid(); // if not, the new one may get its id
         r = m_service->addNotebookEntry(&fresh, folder);
         if (r == NotebookServiceResult::Success) {
             entry = fresh;
             placed = true;
             m_settings.setValue(recreatedKey, folder.toString());
-            if (!removeEntry(oldId, log))
+            if (oldExists && !removeEntry(oldId, log))
                 m_settings.setValue("stale/" + task.id, oldId.toString()); // retried in cleanLeftovers()
         }
     }
@@ -478,10 +550,11 @@ bool RememberStore::upsert(const TtTask &task, const TtProject &project,
         *log += QString("Hiba (%1) ennél: %2\n").arg(int(r)).arg(task.title);
         return false;
     }
-    m_settings.setValue(key, entry.id().toString() + "|" + project.id);
+    link(task.id, entry.id().toString(), project.id);
     const NotebookEntry written = m_service->notebookEntry(entry.id());
     if (!phoneWins && written.isValid())
         saveBase(task.id, dataOf(written), fingerprint);
+    saveCreated(task.id, written);
     if (misplaced && placed)
         ++changes->moved;
     return true;
@@ -643,8 +716,9 @@ void RememberStore::created(const TtChange &c, const QString &taskId, const QStr
     d.title = c.phoneTitle;
     d.text = c.phoneText;
     d.due = c.phoneDue;
-    m_settings.setValue("entry/" + taskId, c.entryId + "|" + c.projectId);
+    link(taskId, c.entryId, c.projectId);
     saveBase(taskId, d, fingerprint);
+    saveCreated(taskId, m_service->notebookEntry(NotebookEntryId(c.entryId)));
     m_settings.remove("creating/" + c.entryId);
 }
 

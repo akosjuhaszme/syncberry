@@ -46,6 +46,10 @@ public:
     bb::pim::notebook::NotebookId folderFor(const TtProject &project, QString *log);
     // The built-in notes folder, invalid id if there is none.
     bb::pim::notebook::NotebookId notesFolderId() const;
+    // Call at the start of a sync. Remember can give the id of a deleted entry to
+    // another one; a task whose id now belongs to a different entry is unlinked
+    // from it, so that the other entry's content never gets into that task.
+    void unlinkReused(QString *log);
     // Creates or updates the Remember entry of a TickTick task or note in the
     // given folder, moving it there if it is elsewhere. Entries changed only on
     // the phone are left alone and reported in *changes; if both sides changed,
@@ -91,6 +95,9 @@ private:
     bool removeEntry(const bb::pim::notebook::NotebookEntryId &id, QString *log);
     QSet<QString> mappedEntryIds() const;
     QString entryBeingCreated(const TtTask &task) const;
+    void link(const QString &taskId, const QString &entryId, const QString &projectId);
+    void unlink(const QString &taskId);
+    void saveCreated(const QString &taskId, const bb::pim::notebook::NotebookEntry &entry);
     QVariantMap base(const QString &taskId) const;
     void saveBase(const QString &taskId, const EntryData &phone, const QString &fingerprint);
     bb::pim::notebook::NotebookEntry findMoved(const QVariantMap &base);
