@@ -20,9 +20,15 @@ public:
     int minutes() const;
     // Steps through 30, 60, 0 and 15 minutes.
     Q_INVOKABLE void next();
+    // Starts the background program right away: tells a program that cannot
+    // start from a timer that does not fire.
+    Q_INVOKABLE void tryNow();
 
 public slots:
-    // Registers the timer again: an app update may have dropped it.
+    // Registers the timer unless it is known to work or was registered just now.
+    // Only works while the app is in the foreground: the system refuses the
+    // requests of others with "bad request".
+    void ensure();
     void apply();
 
 signals:
@@ -31,14 +37,17 @@ signals:
 
 private slots:
     void onDeregistered();
+    void registerTimer();
     void onRegistered();
+    void onTried();
 
 private:
-    void registerTimer();
 
     bb::system::InvokeManager *m_invoke;
     QSettings m_settings;
     bool m_running;
+    int m_attempt; // see registerTimer()
+    QString m_refused; // what the system said to the earlier attempts
     bool m_again; // the interval was changed while a request was running
 };
 

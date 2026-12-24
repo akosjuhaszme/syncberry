@@ -27,6 +27,8 @@ class SyncController : public QObject
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     Q_PROPERTY(QString log READ log NOTIFY logChanged)
     Q_PROPERTY(QString lastSync READ lastSync NOTIFY busyChanged)
+    // When the system last started the background program, empty if never.
+    Q_PROPERTY(QString lastWake READ lastWake NOTIFY busyChanged)
     // Empty until the background program has finished a sync.
     Q_PROPERTY(QString lastBackground READ lastBackground NOTIFY busyChanged)
     Q_PROPERTY(bool writeBack READ writeBack NOTIFY writeBackChanged)
@@ -47,6 +49,7 @@ public:
     QString log() const; // newest line first
     QString lastSync() const;
     QString lastBackground() const;
+    QString lastWake() const;
     // Syncs unless there was a sync recently; ends with backgroundDone().
     void syncInBackground();
     // Call before leaving in the middle of a sync.

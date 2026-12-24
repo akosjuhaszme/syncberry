@@ -170,8 +170,10 @@ bool SyncController::isDue() const
     const int minutes = interval(m_settings);
     if (minutes <= 0)
         return false;
+    // The timer may start the background program more often than wanted.
+    const int step = m_settings.value("timerStep", minutes).toInt();
     const int age = m_settings.value("lastRun").toDateTime().secsTo(QDateTime::currentDateTime());
-    return !m_settings.contains("lastRun") || age < 0 || age >= minutes * 60 / 2;
+    return !m_settings.contains("lastRun") || age < 0 || age >= (step < minutes ? minutes - 3 : minutes / 2) * 60;
 }
 
 void SyncController::onAutoSync()
@@ -189,7 +191,15 @@ void SyncController::onAutoSync()
 void SyncController::syncInBackground()
 {
     m_settings.sync();
+    // First of all, so that a crash later on cannot look like a missing start.
+    m_settings.setValue("lastWake", QDateTime::currentDateTime().toString("yyyy.MM.dd hh:mm"));
+    m_settings.sync();
+    if (!hasToken())
+        append(QString::fromUtf8("A háttérprogram elindult, de nincs token."));
+    else if (!isDue() && m_settings.value("timerStep", interval(m_settings)).toInt() >= interval(m_settings))
+        append(QString::fromUtf8("A háttérprogram elindult, de nemrég volt szinkron, ezért kihagyta."));
     if (hasToken() && isDue()) {
+        append(QString::fromUtf8("A háttérprogram elindult."));
         const QString interrupted = m_settings.value("backgroundStarted").toString();
         if (!interrupted.isEmpty())
             append(QString::fromUtf8("Az előző háttérszinkron félbeszakadt (indult: %1).").arg(interrupted));
@@ -231,6 +241,11 @@ void SyncController::refresh()
     emit logChanged();
     emit busyChanged();
     emit writeBackChanged();
+}
+
+QString SyncController::lastWake() const
+{
+    return m_settings.value("lastWake").toString();
 }
 
 QString SyncController::lastBackground() const
@@ -463,7 +478,8 @@ void SyncController::syncNow()
         return;
     }
     if (!lock()) {
-        routine(QString::fromUtf8("Épp fut egy szinkron a háttérben, próbáld újra egy perc múlva."));
+        append(QString::fromUtf8(m_mode == Background ? "Az app épp szinkronizál, a háttérprogram kihagyta."
+                                                      : "Épp fut egy szinkron a háttérben, próbáld újra egy perc múlva."));
         m_approved = 0;
         return;
     }

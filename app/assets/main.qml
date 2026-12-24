@@ -73,6 +73,10 @@ Page {
                 onClicked: background.next()
             }
             Button {
+                text: "Háttérprogram próbája most"
+                onClicked: background.tryNow()
+            }
+            Button {
                 visible: sync.pending > 0
                 text: "Változások elküldése: " + sync.pending
                 enabled: !sync.busy
@@ -81,6 +85,11 @@ Page {
             Label {
                 text: sync.busy ? "Szinkronizálás folyamatban..."
                                 : (sync.lastSync ? "Utolsó szinkron: " + sync.lastSync : "Még nem volt szinkron.")
+            }
+            Label {
+                text: sync.lastWake ? "A háttérprogram utoljára elindult: " + sync.lastWake
+                                    : "A háttérprogram még nem indult el."
+                multiline: true
             }
             Label {
                 text: sync.lastBackground ? "Utolsó háttérszinkron: " + sync.lastBackground
