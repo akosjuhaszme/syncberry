@@ -15,8 +15,9 @@ static const char *kApiBase = "/open/v1";
 static const char *kCaFile = "app/native/assets/cacert.pem";
 
 static const int kMaxUnapproved = 5;
+static const int kMaxDeletes = 3;
 // Raised when the write test covers more, so that write-back has to pass it again.
-static const int kWriteTest = 3;
+static const int kWriteTest = 4;
 
 // Runs on a worker thread. BB10's own TLS stack (Qt 4 + system OpenSSL) fails the
 // handshake with api.ticktick.com, so the bundled Mbed TLS is used instead.
@@ -25,7 +26,7 @@ static TlsHttpResult runRequest(const char *method, const QString &path, const Q
     std::vector<std::string> headers;
     headers.push_back("Authorization: Bearer " + std::string(token.constData(), token.size()));
     headers.push_back("Accept: application/json");
-    headers.push_back("User-Agent: SyncBerry/0.2.5 (BlackBerry 10)");
+    headers.push_back("User-Agent: SyncBerry/0.3.0 (BlackBerry 10)");
     return tlsHttpRequest(method, kApiHost, std::string((QString::fromLatin1(kApiBase) + path).toUtf8().constData()),
                           headers, std::string(json.constData(), json.size()), kCaFile, 30000);
 }
@@ -47,7 +48,7 @@ struct HttpTransport : public TtTransport {
     }
 };
 
-static QList<TtWriteResult> runChanges(const QList<TtChange> &list, const QByteArray &token)
+static QList<TtWriteResult> runChanges(const QList<TtChange> &list, bool canDelete, const QByteArray &token)
 {
     HttpTransport http;
     http.token = token;
@@ -57,12 +58,37 @@ static QList<TtWriteResult> runChanges(const QList<TtChange> &list, const QByteA
         TtWriteResult r;
         if (damaged && list.at(i).isEdit())
             r.message = QString::fromUtf8("a szerkesztés leállt az előző hiba miatt");
+        else if (list.at(i).remove && !canDelete)
+            r.message = QString::fromUtf8("a törlés nem ment át az írási próbán");
         else
             r = ttWriteChange(&http, list.at(i));
         damaged = damaged || r.damaged;
         out << r;
     }
     return out;
+}
+
+typedef QPair<int, QString> TaskFate; // TtFate and its detail
+
+static QList<TaskFate> runFates(const QStringList &tasks, const QStringList &learned,
+                                const QStringList &closedProjects, const QByteArray &token)
+{
+    HttpTransport http;
+    http.token = token;
+    QList<TaskFate> out;
+    for (int i = 0; i < tasks.size(); ++i) {
+        TaskFate f;
+        f.first = ttTaskFate(&http, tasks.at(i).section('|', 1), tasks.at(i).section('|', 0, 0),
+                             learned, closedProjects, &f.second);
+        out << f;
+    }
+    return out;
+}
+
+// Many deletions at once may mean lost data instead of the user's wish.
+static bool tooManyDeletes(int deletes, int known)
+{
+    return deletes > kMaxDeletes || (deletes > 1 && deletes * 2 >= known);
 }
 
 struct SelfTestResult {
@@ -88,6 +114,7 @@ SyncController::SyncController(QObject *parent)
       m_busy(false),
       m_written(0),
       m_errors(0),
+      m_heldDeletes(0),
       m_pending(0),
       m_approved(0)
 {
@@ -97,7 +124,7 @@ SyncController::SyncController(QObject *parent)
     else if (!QFile::exists(QString::fromLatin1(kCaFile)))
         append(QString::fromUtf8("Hiba: hiányzik a tanúsítványfájl."));
 
-    append("SyncBerry 0.2.5");
+    append("SyncBerry 0.3.0");
     append(hasToken() ? "Token beállítva. Nyomd meg a Szinkron gombot."
                       : "Add meg a TickTick API tokent (TickTick web: Beállítások > Fiók > API Token).");
 
@@ -285,8 +312,14 @@ void SyncController::syncNow()
         append("Előbb add meg a tokent.");
         return;
     }
+    if (!m_store.isReachable()) {
+        append(QString::fromUtf8("A Remember most nem elérhető, ezért nem szinkronizálok."));
+        return;
+    }
     m_busy = true;
     emit busyChanged();
+    m_closedProjects.clear();
+    m_heldDeletes = 0;
     m_queue.clear();
     m_fetchedProjects.clear();
     m_seenTasks.clear();
@@ -336,8 +369,10 @@ void SyncController::onProjectsReply()
     inbox.closed = false;
     m_queue << inbox;
     for (int i = 0; i < projects.size(); ++i) {
-        if (projects.at(i).closed)
+        if (projects.at(i).closed) {
+            m_closedProjects << projects.at(i).id;
             continue;
+        }
         m_queue << projects.at(i);
         append(QString(" - %1 (%2)").arg(projects.at(i).name, projects.at(i).isNote ? "jegyzet" : "feladat"));
     }
@@ -348,29 +383,85 @@ void SyncController::onProjectsReply()
 void SyncController::fetchNextProject()
 {
     if (m_queue.isEmpty()) {
-        const int completed = m_store.completeMissing(m_fetchedProjects, m_seenTasks);
-        if (completed)
-            append(QString("%1 feladat kész/törölt lett TickTickben, Remember-ben késznek jelölve.").arg(completed));
         QStringList kinds;
         for (QMap<QString, int>::const_iterator it = m_kinds.constBegin(); it != m_kinds.constEnd(); ++it)
             kinds << QString("%1: %2").arg(it.key()).arg(it.value());
         if (!kinds.isEmpty())
             append("TickTick típusok: " + kinds.join(", "));
         if (m_changes.deleted)
-            append(QString::fromUtf8("%1 bejegyzést a telefonon töröltél: nem hozom vissza, a TickTickben megmarad.").arg(m_changes.deleted));
-        if (m_errors == 0 && writable().contains("create")) {
-            QString log;
-            for (QMap<QString, NotebookId>::const_iterator it = m_folders.constBegin(); it != m_folders.constEnd(); ++it)
-                m_store.collectNew(it.key(), it.value(), &m_changes, &log);
-            if (!log.isEmpty())
-                append(log.trimmed());
-        }
-        sendChanges();
+            append(QString::fromUtf8("%1 törölt bejegyzést nem hozok vissza, a TickTickben megmarad.").arg(m_changes.deleted));
+        checkMissing();
         return;
     }
     m_current = m_queue.takeFirst();
     get("/project/" + QString::fromLatin1(QUrl::toPercentEncoding(m_current.id)) + "/data",
         SLOT(onProjectDataReply()));
+}
+
+void SyncController::checkMissing()
+{
+    m_missing = m_store.missingTasks(m_fetchedProjects, m_seenTasks, &m_changes);
+    if (m_missing.isEmpty()) {
+        collectNewAndSend();
+        return;
+    }
+    QFutureWatcher<QList<TaskFate> > *w = new QFutureWatcher<QList<TaskFate> >(this);
+    connect(w, SIGNAL(finished()), this, SLOT(onMissingChecked()));
+    w->setFuture(QtConcurrent::run(runFates, m_missing, writable(), m_closedProjects,
+                                   m_settings.value("token").toString().toLatin1()));
+}
+
+void SyncController::onMissingChecked()
+{
+    QFutureWatcher<QList<TaskFate> > *w = static_cast<QFutureWatcher<QList<TaskFate> > *>(sender());
+    w->deleteLater();
+    const QList<TaskFate> fates = w->result();
+    int completed = 0, unknown = 0;
+    QString detail, log;
+    QStringList deleted;
+    for (int i = 0; i < fates.size() && i < m_missing.size(); ++i) {
+        const QString id = m_missing.at(i).section('|', 0, 0);
+        if (fates.at(i).first == TtFateCompleted) {
+            m_store.completeEntry(id);
+            ++completed;
+        } else if (fates.at(i).first == TtFateDeleted && !m_errors) { // it may have moved to a list that failed
+            deleted << id;
+        } else {
+            ++unknown;
+            detail = fates.at(i).second;
+        }
+    }
+    const bool many = tooManyDeletes(deleted.size(), m_store.mappedCount());
+    if (many && deleted.size() > m_approved) {
+        m_heldDeletes = deleted.size();
+        log += QString::fromUtf8("%1 feladatot töröltek a TickTickben. Ez sok egyszerre, ezért a telefonról "
+                                 "csak a jóváhagyásod után törlöm.\n").arg(deleted.size());
+    } else {
+        if (many)
+            m_approved -= deleted.size(); // the rest of the approval is for sendChanges()
+        for (int i = 0; i < deleted.size(); ++i)
+            m_store.deleteEntry(deleted.at(i), &log);
+    }
+    if (completed)
+        log += QString::fromUtf8("%1 feladat kész lett a TickTickben, a telefonon is késznek jelöltem.\n").arg(completed);
+    if (unknown)
+        log += QString::fromUtf8("%1 feladat nincs a TickTick listáiban, de nem egyértelmű, mi lett vele (%2), "
+                                 "a telefonon marad.\n").arg(unknown).arg(detail);
+    if (!log.isEmpty())
+        append(log.trimmed());
+    collectNewAndSend();
+}
+
+void SyncController::collectNewAndSend()
+{
+    if (m_errors == 0 && writable().contains("create")) {
+        QString log;
+        for (QMap<QString, NotebookId>::const_iterator it = m_folders.constBegin(); it != m_folders.constEnd(); ++it)
+            m_store.collectNew(it.key(), it.value(), &m_changes, &log);
+        if (!log.isEmpty())
+            append(log.trimmed());
+    }
+    sendChanges();
 }
 
 void SyncController::onProjectDataReply()
@@ -446,17 +537,27 @@ void SyncController::onProjectDataReply()
 void SyncController::sendChanges()
 {
     const int n = m_changes.toSend.size();
-    int older = 0;
-    for (int i = 0; i < n; ++i)
-        older += m_changes.toSend.at(i).older;
-    const bool allowed = writeBack() && ((n <= kMaxUnapproved && !older) || n <= m_approved);
-    m_pending = writeBack() && !allowed ? n : 0;
+    int older = 0, asks = 0;
+    QStringList deletes;
+    for (int i = 0; i < n; ++i) {
+        const TtChange &c = m_changes.toSend.at(i);
+        older += c.older;
+        asks += c.ask;
+        if (c.remove)
+            deletes << c.label;
+    }
+    const bool few = n <= kMaxUnapproved && !older && !asks && !tooManyDeletes(deletes.size(), m_store.mappedCount());
+    const bool allowed = writeBack() && (few || n <= m_approved);
+    m_pending = m_heldDeletes + (writeBack() && !allowed ? n : 0);
     emit writeBackChanged();
     if (!n || !allowed) {
-        if (m_pending)
-            append(QString::fromUtf8("%1 változás vár (ebből %2 régebbi új feladat), csak a jóváhagyásod után küldöm el.").arg(n).arg(older));
+        if (n && writeBack())
+            append(QString::fromUtf8("%1 változás vár (ebből %2 régebbi új feladat, %3 törlés), csak a jóváhagyásod után küldöm el.")
+                       .arg(n).arg(older).arg(deletes.size()));
         else if (n)
             append(QString::fromUtf8("%1 változás vár: a visszaírás ki van kapcsolva.").arg(n));
+        if (!deletes.isEmpty())
+            append(QString::fromUtf8("A telefonon törölted, a TickTickből törlésre vár: ") + deletes.join(", "));
         finish(m_errors == 0);
         return;
     }
@@ -466,7 +567,8 @@ void SyncController::sendChanges()
     append(QString::fromUtf8("%1 változás küldése a TickTickbe...").arg(n));
     QFutureWatcher<QList<TtWriteResult> > *w = new QFutureWatcher<QList<TtWriteResult> >(this);
     connect(w, SIGNAL(finished()), this, SLOT(onChangesSent()));
-    w->setFuture(QtConcurrent::run(runChanges, m_changes.toSend, m_settings.value("token").toString().toLatin1()));
+    w->setFuture(QtConcurrent::run(runChanges, m_changes.toSend, writable().contains("delete"),
+                                   m_settings.value("token").toString().toLatin1()));
 }
 
 static QString editedFields(const TtChange &c)
@@ -496,12 +598,18 @@ void SyncController::onChangesSent()
             m_store.created(c, r.createdId, r.fingerprint);
             append(QString::fromUtf8("Új feladat a TickTickben (szöveg: %1 karakter, címke: %2): %3")
                        .arg(c.text.size()).arg(c.tags.size()).arg(c.label));
-        } else if (r.rejected) {
+        } else if (r.rejected && c.isNew()) {
             m_store.createRejected(c);
+        } else if (r.rejected && c.remove && c.expected.isEmpty()) {
+            m_store.forget(c.taskId); // open again in TickTick: the next sync brings it back
         }
         if (r.edited) {
             m_store.editSent(c, r.fingerprint);
             append(QString::fromUtf8("Átírva a TickTickben is (%1): %2").arg(editedFields(c), c.label));
+        }
+        if (r.removed) {
+            m_store.forget(c.taskId);
+            append(QString::fromUtf8("Törölve a TickTickből is: ") + c.label);
         }
         if (r.completed) {
             m_store.completionSent(c.taskId);
