@@ -2,7 +2,7 @@
 <qnx xmlns="http://www.qnx.com/schemas/application/1.0">
     <id>com.github.akosjuhaszme.syncberry</id>
     <name>SyncBerry</name>
-    <versionNumber>0.3.0</versionNumber>
+    <versionNumber>0.3.1</versionNumber>
     <buildId>1</buildId>
     <author>akosjuhaszme</author>
     <initialWindow>
