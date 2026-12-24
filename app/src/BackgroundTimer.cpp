@@ -64,7 +64,7 @@ void BackgroundTimer::tryNow()
     if (reply)
         connect(reply, SIGNAL(finished()), this, SLOT(onTried()));
     else
-        emit message(QString::fromUtf8("A háttérprogram indítását nem sikerült elküldeni a rendszernek."));
+        emit message(QString::fromUtf8("Could not ask the system to start the background program."));
 }
 
 void BackgroundTimer::onTried()
@@ -72,9 +72,9 @@ void BackgroundTimer::onTried()
     InvokeTargetReply *reply = static_cast<InvokeTargetReply *>(sender());
     reply->deleteLater();
     if (reply->error() == InvokeReplyError::None)
-        emit message(QString::fromUtf8("A rendszer elfogadta a háttérprogram indítását."));
+        emit message(QString::fromUtf8("The system accepted starting the background program."));
     else
-        emit message(QString::fromUtf8("A rendszer nem indította el a háttérprogramot (hiba %1).").arg(int(reply->error())));
+        emit message(QString::fromUtf8("The system did not start the background program (error %1).").arg(int(reply->error())));
 }
 
 void BackgroundTimer::apply()
@@ -99,7 +99,7 @@ void BackgroundTimer::onDeregistered()
 {
     InvokeReply *reply = static_cast<InvokeReply *>(sender());
     reply->deleteLater();
-    m_refused = reply->error() == InvokeReplyError::None ? "volt" : "nem volt";
+    m_refused = reply->error() == InvokeReplyError::None ? "found" : "none";
     // A timer with the same id is refused, so let the old one go first.
     QTimer::singleShot(1000, this, SLOT(registerTimer()));
 }
@@ -110,7 +110,7 @@ void BackgroundTimer::registerTimer()
 {
     if (minutes() <= 0) {
         m_running = false;
-        emit message(QString::fromUtf8("Háttérszinkron kikapcsolva."));
+        emit message(QString::fromUtf8("Background sync is off."));
         if (m_again)
             apply();
         return;
@@ -126,7 +126,7 @@ void BackgroundTimer::registerTimer()
         connect(reply, SIGNAL(finished()), this, SLOT(onRegistered()));
     } else {
         m_running = false;
-        emit message(QString::fromUtf8("A háttérszinkron időzítőjét nem sikerült elküldeni a rendszernek."));
+        emit message(QString::fromUtf8("Could not send the background sync timer to the system."));
     }
 }
 
@@ -147,7 +147,7 @@ void BackgroundTimer::onRegistered()
         return;
     }
     if (reply->error() != InvokeReplyError::None) {
-        emit message(QString::fromUtf8("A rendszer nem fogadta el a háttérszinkron időzítőjét (régi időzítő: %1).").arg(m_refused));
+        emit message(QString::fromUtf8("The system refused the background sync timer (old timer: %1).").arg(m_refused));
         return;
     }
     const int step = m_attempt == 0 ? minutes() : kShortest;
@@ -155,6 +155,6 @@ void BackgroundTimer::onRegistered()
     m_settings.setValue("timerRegistered", QDateTime::currentDateTime());
     m_settings.setValue("timerVersion", SYNCBERRY_VERSION);
     m_settings.sync();
-    emit message(QString::fromUtf8("Háttérszinkron beállítva: %1 percenként, bezárt app mellett is (%2. próba, régi időzítő: %3).")
+    emit message(QString::fromUtf8("Background sync set: every %1 minutes, also while the app is closed (attempt %2, old timer: %3).")
                      .arg(minutes()).arg(m_attempt + 1).arg(m_refused));
 }

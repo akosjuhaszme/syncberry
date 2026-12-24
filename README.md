@@ -4,7 +4,7 @@ Native BlackBerry 10 (Cascades) app that syncs [TickTick](https://ticktick.com/)
 
 **A rooted BlackBerry 10 phone with Development Mode is required.** BlackBerry's signing servers are gone, so SyncBerry can only be installed as an unsigned development `.bar`.
 
-Status: **alpha**, developed and tested on a BlackBerry Passport (OS 10.3.3). The app's interface is in Hungarian only for now.
+Status: **alpha**, developed and tested on a BlackBerry Passport (OS 10.3.3).
 
 <p>
   <img src="docs/screenshots/remember-lists.png" width="360" alt="TickTick lists as folders in Remember">
@@ -19,6 +19,7 @@ Confirmed on the phone:
 
 - Tasks and notes arrive from TickTick in Remember. Each task list gets its own folder, named `TickTick: <list>`; notes go into the built-in Notes folder.
 - TickTick tags arrive as a `#tag` line at the end of the entry's text.
+- Syncing in the background every 30 minutes while the app is closed. Open the app once after installing it.
 - Completing a task, editing its title or text, and deleting it on the phone reach TickTick. Deleted tasks land in TickTick's Trash. Sending changes back is off until you turn it on in the app.
 
 Built, but not separately confirmed on the phone yet:
@@ -27,8 +28,6 @@ Built, but not separately confirmed on the phone yet:
 - Due dates and tags edited on the phone
 - Tasks deleted in TickTick disappearing from the phone
 - Asking for approval before many deletions at once
-
-In progress: syncing in the background while the app is closed. For now, open the app to sync.
 
 ## Setup
 
@@ -40,7 +39,7 @@ Try it with a few unimportant tasks first, because this is an alpha that can cha
 
 ## More
 
-- [app/README.md](app/README.md): how the sync behaves in detail (Hungarian)
+- [app/README.md](app/README.md): how the sync behaves in detail
 - [FEASIBILITY.md](FEASIBILITY.md): the original research (Hungarian)
 - `spike/`: the small test app that first tried out the Remember API
 

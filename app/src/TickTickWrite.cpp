@@ -36,7 +36,7 @@ static bool getTask(TtTransport *http, const QString &projectId, const QString &
     *raw = ok(status) ? parseMap(body) : QVariantMap();
     if (raw->value("id").toString() == taskId)
         return true;
-    *message = httpError("a feladat nem olvasható", status, error);
+    *message = httpError("the task cannot be read", status, error);
     return false;
 }
 
@@ -55,7 +55,7 @@ static QString taskReading(TtTransport *http, const QString &projectId, const QS
         return "empty";
     *raw = parseMap(body);
     if (raw->value("id").toString() != taskId)
-        return QString::fromUtf8("más válasz");
+        return QString::fromUtf8("other answer");
     if (raw->value("deleted").toInt() != 0 || raw->value("deleted").toString() == QLatin1String("true"))
         return "flag";
     return raw->value("status").toInt() != 0 ? "done" : "open";
@@ -80,7 +80,7 @@ TtFate ttTaskFate(TtTransport *http, const QString &projectId, const QString &ta
     for (int i = 0; i < otherProjects.size(); ++i) {
         const QString other = taskReading(http, otherProjects.at(i), taskId, &raw);
         if (other != QLatin1String("404") && other != QLatin1String("flag") && other != QLatin1String("empty")) {
-            *detail = QString::fromUtf8("lehet, hogy lezárt listába került");
+            *detail = QString::fromUtf8("may have moved to a closed list");
             return TtFateUnknown;
         }
     }
@@ -206,7 +206,7 @@ static void editTask(TtTransport *http, const TtChange &c, const QVariantMap &ra
     const int status = http->request("POST", "/task/" + QString::fromLatin1(QUrl::toPercentEncoding(c.taskId)),
                                      ttToJson(wanted), &body, &error);
     if (!ok(status)) {
-        r->message = httpError("a TickTick nem fogadta el", status, error);
+        r->message = httpError("TickTick refused it", status, error);
         return;
     }
     QVariantMap after;
@@ -217,9 +217,9 @@ static void editTask(TtTransport *http, const TtChange &c, const QVariantMap &ra
     for (int i = 0; i < diff.size(); ++i)
         r->damaged = r->damaged || !requested.contains(diff.at(i));
     if (r->damaged)
-        r->message = QString::fromUtf8("a TickTickben más is megváltozott: ") + diff.join(", ");
+        r->message = QString::fromUtf8("something else changed in TickTick too: ") + diff.join(", ");
     else if (!diff.isEmpty())
-        r->message = QString::fromUtf8("a TickTick nem vette át: ") + diff.join(", ");
+        r->message = QString::fromUtf8("TickTick did not take over: ") + diff.join(", ");
     else
         r->edited = true;
 }
@@ -246,7 +246,7 @@ static TtWriteResult createTask(TtTransport *http, const TtChange &c)
     r.createdId = created.value("id").toString();
     if (r.createdId.isEmpty()) {
         r.rejected = status >= 400 && status < 500;
-        r.message = httpError("nem jött létre", status, error);
+        r.message = httpError("not created", status, error);
         return r;
     }
     QVariantMap after;
@@ -256,7 +256,7 @@ static TtWriteResult createTask(TtTransport *http, const TtChange &c)
     r.fingerprint = ttFingerprint(ttParseTask(after));
     const QStringList diff = differences(wanted, after);
     if (!diff.isEmpty())
-        r.message = QString::fromUtf8("létrejött, de a TickTick nem vette át: ") + diff.join(", ");
+        r.message = QString::fromUtf8("created, but TickTick did not take over: ") + diff.join(", ");
     return r;
 }
 
@@ -270,13 +270,13 @@ static TtWriteResult removeTask(TtTransport *http, const TtChange &c)
         return r;
     }
     if (raw.isEmpty()) {
-        r.message = QString::fromUtf8("a feladat nem olvasható (%1)").arg(reading);
+        r.message = QString::fromUtf8("the task cannot be read (%1)").arg(reading);
         return r;
     }
     const bool done = reading == QLatin1String("done");
     if (c.expected.isEmpty() ? !done : (done || ttFingerprint(ttParseTask(raw)) != c.expected)) {
         r.rejected = true;
-        r.message = QString::fromUtf8("közben változott a TickTickben, ezért nem törlöm");
+        r.message = QString::fromUtf8("changed in TickTick meanwhile, so it is not deleted");
         return r;
     }
     QByteArray body;
@@ -284,7 +284,7 @@ static TtWriteResult removeTask(TtTransport *http, const TtChange &c)
     const int status = http->request("DELETE", taskPath(c.projectId, c.taskId), QByteArray(), &body, &error);
     r.removed = ok(status);
     if (!r.removed)
-        r.message = httpError("a TickTick nem törölte", status, error);
+        r.message = httpError("TickTick did not delete it", status, error);
     return r;
 }
 
@@ -301,7 +301,7 @@ TtWriteResult ttWriteChange(TtTransport *http, const TtChange &c)
         return r;
     const TtTask before = ttParseTask(raw);
     if (raw.value("status").toInt() != 0 || ttFingerprint(before) != c.expected) {
-        r.message = QString::fromUtf8("közben változott a TickTickben");
+        r.message = QString::fromUtf8("changed in TickTick meanwhile");
         return r;
     }
     if (c.isEdit()) {
@@ -312,28 +312,28 @@ TtWriteResult ttWriteChange(TtTransport *http, const TtChange &c)
     if (!c.complete)
         return r;
     if (before.repeating) {
-        r.message = QString::fromUtf8("ismétlődő feladat, ezt a TickTickben pipáld ki");
+        r.message = QString::fromUtf8("repeating task, complete it in TickTick");
         return r;
     }
     QByteArray body;
     QString error;
     const int status = http->request("POST", taskPath(c.projectId, c.taskId) + "/complete", QByteArray(), &body, &error);
     if (!ok(status)) {
-        r.message = httpError("a TickTick nem fogadta el a kipipálást", status, error);
+        r.message = httpError("TickTick refused completing it", status, error);
         return r;
     }
     if (!getTask(http, c.projectId, c.taskId, &raw, &r.message))
         return r;
     r.completed = ttParseTask(raw).completed;
     if (!r.completed)
-        r.message = QString::fromUtf8("a TickTick szerint még nyitott");
+        r.message = QString::fromUtf8("still open according to TickTick");
     return r;
 }
 
 static bool step(QStringList *log, const char *name, bool good, const QString &detail)
 {
-    *log << QString::fromUtf8("Írási próba, %1: %2").arg(QString::fromUtf8(name),
-            good ? QString("rendben") : "HIBA, " + detail);
+    *log << QString::fromUtf8("Write test, %1: %2").arg(QString::fromUtf8(name),
+            good ? QString("OK") : "ERROR, " + detail);
     return good;
 }
 
@@ -345,7 +345,7 @@ struct TestTask {
 // *complete is set if TickTick took over every field.
 static bool createTestTask(TtTransport *http, QVariantMap raw, TestTask *t, bool *complete, QStringList *log)
 {
-    raw.insert("title", QString::fromUtf8("SyncBerry próba (törölhető)"));
+    raw.insert("title", QString::fromUtf8("SyncBerry test (can be deleted)"));
     raw.insert("priority", 3);
     QByteArray body;
     QString error;
@@ -354,7 +354,7 @@ static bool createTestTask(TtTransport *http, QVariantMap raw, TestTask *t, bool
     t->id = created.value("id").toString();
     t->projectId = created.value("projectId").toString();
     if (t->id.isEmpty())
-        return step(log, "létrehozás", false, httpError("nem jött létre", status, error));
+        return step(log, "creating", false, httpError("not created", status, error));
     QVariantMap now;
     QString message;
     if (getTask(http, t->projectId, t->id, &now, &message)) {
@@ -362,7 +362,7 @@ static bool createTestTask(TtTransport *http, QVariantMap raw, TestTask *t, bool
         const QStringList diff = differences(raw, now);
         *complete = diff.isEmpty();
         if (!diff.isEmpty())
-            *log << QString::fromUtf8("Írási próba: létrehozáskor kimaradt: ") + diff.join(", ");
+            *log << QString::fromUtf8("Write test: left out when creating: ") + diff.join(", ");
     }
     return true;
 }
@@ -384,7 +384,7 @@ static bool deleteTestTask(TtTransport *http, const TestTask &t, QStringList *lo
     QByteArray body;
     QString error;
     const int status = http->request("DELETE", taskPath(t.projectId, t.id), QByteArray(), &body, &error);
-    return step(log, "próbafeladat törlése", ok(status), httpError("töröld kézzel", status, error));
+    return step(log, "deleting the test task", ok(status), httpError("delete it by hand", status, error));
 }
 
 // Deletes an open throwaway task and learns how a deleted task reads.
@@ -408,9 +408,9 @@ static void tryDelete(TtTransport *http, QStringList *works, QStringList *log)
         if (good)
             *works << "gone:" + reading;
     }
-    if (step(log, "törlés felismerése", good, QString::fromUtf8("a törölt feladat így olvasható: ") + reading))
+    if (step(log, "recognising a deletion", good, QString::fromUtf8("the deleted task reads as: ") + reading))
         *works << "delete";
-    *log << QString::fromUtf8("Írási próba, a törölt feladat jele: ") + reading;
+    *log << QString::fromUtf8("Write test, a deleted task reads as: ") + reading;
 }
 
 QStringList ttWriteSelfTest(TtTransport *http, QStringList *log)
@@ -420,7 +420,7 @@ QStringList ttWriteSelfTest(TtTransport *http, QStringList *log)
 
     // Every kind of field a careless update could wipe.
     QVariantMap raw;
-    raw.insert("content", QString::fromUtf8("árvíztűrő \"szöveg\"\n2. sor"));
+    raw.insert("content", QString::fromUtf8("accents \xC3\xA1\xC5\xB1 and \"quotes\"\nline 2"));
     raw.insert("tags", QVariantList() << "syncberry");
     raw.insert("startDate", ttFormatDate(due));
     raw.insert("dueDate", ttFormatDate(due));
@@ -430,46 +430,46 @@ QStringList ttWriteSelfTest(TtTransport *http, QStringList *log)
     if (!createTestTask(http, raw, &task, &created, log))
         return works;
     if (created) {
-        step(log, "létrehozás", true, QString());
+        step(log, "creating", true, QString());
         works << "create";
     }
     TtChange edit;
     edit.setTitle = edit.setText = edit.setDue = true;
-    edit.title = QString::fromUtf8("SyncBerry próba 2 (törölhető)");
-    edit.text = QString::fromUtf8("átírt szöveg\n\n3. sor");
+    edit.title = QString::fromUtf8("SyncBerry test 2 (can be deleted)");
+    edit.text = QString::fromUtf8("edited text \xC3\xA1\n\nline 3");
     edit.due = due.addDays(1);
-    if (tryChange(http, &task, edit, "szerkesztés", log)) {
+    if (tryChange(http, &task, edit, "editing", log)) {
         works << "edit";
         TtChange tags;
         tags.setTags = true;
         tags.tags << "syncberry" << "syncberry2";
-        if (tryChange(http, &task, tags, "címke", log))
+        if (tryChange(http, &task, tags, "tags", log))
             works << "tags";
         TtChange undated;
         undated.setDue = true;
-        if (tryChange(http, &task, undated, "határidő törlése", log))
+        if (tryChange(http, &task, undated, "clearing the due date", log))
             works << "cleardue";
     }
     TtChange done;
     done.complete = true;
-    if (tryChange(http, &task, done, "kipipálás", log))
+    if (tryChange(http, &task, done, "completing", log))
         works << "complete";
     deleteTestTask(http, task, log);
 
     if (works.contains("edit")) {
         QVariantMap a, b, list;
-        a.insert("title", "egyik");
+        a.insert("title", "one");
         a.insert("status", 1);
-        b.insert("title", QString::fromUtf8("másik"));
+        b.insert("title", QString::fromUtf8("two"));
         b.insert("status", 0);
-        list.insert("desc", QString::fromUtf8("leírás"));
+        list.insert("desc", QString::fromUtf8("description"));
         list.insert("items", QVariantList() << a << b);
         TestTask checklist;
         if (createTestTask(http, list, &checklist, &created, log)) {
             TtChange rename;
             rename.setTitle = true;
             rename.title = edit.title;
-            if (tryChange(http, &checklist, rename, "ellenőrzőlista", log))
+            if (tryChange(http, &checklist, rename, "checklist", log))
                 works << "checklist";
             deleteTestTask(http, checklist, log);
         }

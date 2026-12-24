@@ -24,7 +24,7 @@ void HeadlessRunner::onApprovalNeeded(int changes)
 {
     bb::platform::Notification *n = new bb::platform::Notification(this);
     n->setTitle("SyncBerry");
-    n->setBody(QString::fromUtf8("%1 változás a jóváhagyásodra vár. Nyisd meg a SyncBerryt.").arg(changes));
+    n->setBody(QString::fromUtf8("%1 changes are waiting for your approval. Open SyncBerry.").arg(changes));
     n->notify();
 }
 

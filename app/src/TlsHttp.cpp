@@ -32,7 +32,7 @@ std::string verifyErr(unsigned flags)
     for (size_t i = 0; i < s.size(); ++i)
         if (s[i] == '\n')
             s[i] = ';';
-    return "tanusitvany: " + s;
+    return "certificate: " + s;
 }
 
 bool iequalsPrefix(const std::string &line, const char *prefix)
@@ -104,21 +104,21 @@ bool parseResponse(const std::string &raw, TlsHttpResult *r)
     long long bodyLen = -1;
     bool chunked = false;
     if (!headerInfo(raw, &hdrEnd, &bodyLen, &chunked)) {
-        r->error = "hianyos HTTP valasz";
+        r->error = "incomplete HTTP answer";
         return false;
     }
     const std::string head = raw.substr(0, hdrEnd - 4);
     std::string body = raw.substr(hdrEnd);
     const size_t sp = head.find(' ');
     if (head.compare(0, 5, "HTTP/") != 0 || sp == std::string::npos) {
-        r->error = "nem HTTP valasz";
+        r->error = "not an HTTP answer";
         return false;
     }
     r->status = atoi(head.c_str() + sp + 1);
 
     if (!chunked) {
         if (bodyLen >= 0 && (long long)body.size() < bodyLen) {
-            r->error = "csonka valasz";
+            r->error = "truncated answer";
             return false;
         }
         r->body = body;
@@ -135,7 +135,7 @@ bool parseResponse(const std::string &raw, TlsHttpResult *r)
         if (len == 0)
             break;
         if (p + len > body.size()) {
-            r->error = "csonka chunked valasz";
+            r->error = "truncated chunked answer";
             return false;
         }
         out.append(body, p, len);
@@ -204,10 +204,10 @@ std::string Connection::open(const std::string &hostPort, const std::string &caF
         return mbedErr("rng", ret);
     ret = mbedtls_x509_crt_parse_file(&ca, caFile.c_str());
     if (ret < 0)
-        return mbedErr("CA fajl", ret);
+        return mbedErr("CA file", ret);
     ret = mbedtls_net_connect(&net, name.c_str(), port.c_str(), MBEDTLS_NET_PROTO_TCP);
     if (ret != 0)
-        return mbedErr("kapcsolodas", ret);
+        return mbedErr("connect", ret);
     ret = mbedtls_ssl_config_defaults(&conf, MBEDTLS_SSL_IS_CLIENT,
                                       MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT);
     if (ret != 0)
@@ -230,7 +230,7 @@ std::string Connection::open(const std::string &hostPort, const std::string &caF
     }
     if (ret != 0) {
         const unsigned flags = mbedtls_ssl_get_verify_result(&ssl);
-        return ret == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED && flags ? verifyErr(flags) : mbedErr("TLS kezfogas", ret);
+        return ret == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED && flags ? verifyErr(flags) : mbedErr("TLS handshake", ret);
     }
     return std::string();
 }
@@ -245,7 +245,7 @@ std::string exchange(Connection *c, const std::string &req, std::string *raw)
         if (ret == MBEDTLS_ERR_SSL_WANT_READ || ret == MBEDTLS_ERR_SSL_WANT_WRITE)
             continue;
         if (ret < 0)
-            return mbedErr("kuldes", ret);
+            return mbedErr("send", ret);
         sent += size_t(ret);
     }
     unsigned char buf[4096];
@@ -261,13 +261,13 @@ std::string exchange(Connection *c, const std::string &req, std::string *raw)
             return std::string();
         if (ret < 0) {
             // Some servers just drop the TCP connection after the body.
-            return raw->empty() || ret != MBEDTLS_ERR_NET_CONN_RESET ? mbedErr("olvasas", ret) : std::string();
+            return raw->empty() || ret != MBEDTLS_ERR_NET_CONN_RESET ? mbedErr("read", ret) : std::string();
         }
         raw->append((const char *)buf, size_t(ret));
         if (responseComplete(*raw))
             return std::string();
         if (raw->size() > 16u * 1024u * 1024u)
-            return "tul nagy valasz";
+            return "answer too large";
     }
 }
 

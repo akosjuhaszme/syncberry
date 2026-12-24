@@ -1,106 +1,122 @@
-import bb.cascades 1.2
+// SPDX-License-Identifier: MIT
+import bb.cascades 1.4
 
-Page {
-    titleBar: TitleBar { title: "SyncBerry" }
-    actions: [
-        ActionItem {
-            title: "Szinkron"
-            ActionBar.placement: ActionBarPlacement.OnBar
-            enabled: sync.hasToken && !sync.busy
-            onTriggered: sync.syncNow()
-        },
-        ActionItem {
-            title: "Címkepróba (csak olvas)"
-            ActionBar.placement: ActionBarPlacement.InOverflow
-            enabled: !sync.busy
-            onTriggered: sync.tagProbe()
-        },
-        ActionItem {
-            title: "Telefonon töröltek visszahozása"
-            ActionBar.placement: ActionBarPlacement.InOverflow
-            enabled: !sync.busy
-            onTriggered: sync.restoreDeleted()
-        },
-        ActionItem {
-            title: "Napló másolása"
-            ActionBar.placement: ActionBarPlacement.InOverflow
-            onTriggered: sync.copyLog()
-        },
-        ActionItem {
-            title: "Token törlése"
-            ActionBar.placement: ActionBarPlacement.InOverflow
-            enabled: sync.hasToken
-            onTriggered: sync.clearToken()
+NavigationPane {
+    id: nav
+
+    attachedObjects: [
+        ComponentDefinition {
+            id: aboutPageDefinition
+            source: "asset:///AboutPage.qml"
         }
     ]
-    ScrollView {
-        Container {
-            topPadding: 20; leftPadding: 20; rightPadding: 20; bottomPadding: 20
-            Label {
-                text: "TickTick ↔ Remember"
-                multiline: true
-                textStyle.base: SystemDefaults.TextStyles.SubtitleText
+    onPopTransitionEnded: page.destroy()
+
+    // BB10 application menu (swipe down from the top).
+    Menu.definition: MenuDefinition {
+        helpAction: HelpActionItem {
+            title: qsTr("About")
+            onTriggered: nav.push(aboutPageDefinition.createObject())
+        }
+    }
+
+    Page {
+        titleBar: TitleBar { title: "SyncBerry" }
+        actions: [
+            ActionItem {
+                title: qsTr("Sync")
+                ActionBar.placement: ActionBarPlacement.OnBar
+                enabled: sync.hasToken && !sync.busy
+                onTriggered: sync.syncNow()
+            },
+            ActionItem {
+                title: qsTr("Bring back entries deleted here")
+                ActionBar.placement: ActionBarPlacement.InOverflow
+                enabled: !sync.busy
+                onTriggered: sync.restoreDeleted()
+            },
+            ActionItem {
+                title: qsTr("Copy log")
+                ActionBar.placement: ActionBarPlacement.InOverflow
+                onTriggered: sync.copyLog()
+            },
+            ActionItem {
+                title: qsTr("Remove token")
+                ActionBar.placement: ActionBarPlacement.InOverflow
+                enabled: sync.hasToken
+                onTriggered: sync.clearToken()
             }
+        ]
+        ScrollView {
             Container {
-                visible: !sync.hasToken
+                topPadding: 20; leftPadding: 20; rightPadding: 20; bottomPadding: 20
                 Label {
-                    text: "TickTick API token (web: Beállítások > Fiók > API Token):"
+                    text: "TickTick ↔ Remember"
                     multiline: true
+                    textStyle.base: SystemDefaults.TextStyles.SubtitleText
                 }
-                TextField {
-                    id: tokenField
-                    hintText: "tp_..."
-                    inputMode: TextFieldInputMode.Password
+                Container {
+                    visible: !sync.hasToken
+                    Label {
+                        text: qsTr("TickTick API token (web: Settings > Account > API Token):")
+                        multiline: true
+                    }
+                    TextField {
+                        id: tokenField
+                        hintText: "tp_..."
+                        inputMode: TextFieldInputMode.Password
+                    }
+                    Button {
+                        text: qsTr("Save token")
+                        onClicked: { sync.setToken(tokenField.text); tokenField.text = "" }
+                    }
+                }
+                Label {
+                    text: sync.writeBack ? qsTr("Send changes to TickTick: on") : qsTr("Send changes to TickTick: off")
                 }
                 Button {
-                    text: "Token mentése"
-                    onClicked: { sync.setToken(tokenField.text); tokenField.text = "" }
+                    text: sync.writeBack ? qsTr("Stop sending changes") : qsTr("Send changes to TickTick")
+                    enabled: sync.hasToken && !sync.busy
+                    onClicked: { if (sync.writeBack) sync.disableWriteBack(); else sync.enableWriteBack(); }
                 }
-            }
-            Label {
-                text: sync.writeBack ? "Visszaírás a TickTickbe: bekapcsolva" : "Visszaírás a TickTickbe: kikapcsolva"
-            }
-            Button {
-                text: sync.writeBack ? "Visszaírás kikapcsolása" : "Visszaírás bekapcsolása"
-                enabled: sync.hasToken && !sync.busy
-                onClicked: { if (sync.writeBack) sync.disableWriteBack(); else sync.enableWriteBack(); }
-            }
-            Label {
-                text: background.minutes > 0 ? "Háttérszinkron: " + background.minutes + " percenként" : "Háttérszinkron: kikapcsolva"
-            }
-            Button {
-                text: "Gyakoriság váltása (15 / 30 / 60 perc / ki)"
-                onClicked: background.next()
-            }
-            Button {
-                text: "Háttérprogram próbája most"
-                onClicked: background.tryNow()
-            }
-            Button {
-                visible: sync.pending > 0
-                text: "Változások elküldése: " + sync.pending
-                enabled: !sync.busy
-                onClicked: sync.sendPending()
-            }
-            Label {
-                text: sync.busy ? "Szinkronizálás folyamatban..."
-                                : (sync.lastSync ? "Utolsó szinkron: " + sync.lastSync : "Még nem volt szinkron.")
-            }
-            Label {
-                text: sync.lastWake ? "A háttérprogram utoljára elindult: " + sync.lastWake
-                                    : "A háttérprogram még nem indult el."
-                multiline: true
-            }
-            Label {
-                text: sync.lastBackground ? "Utolsó háttérszinkron: " + sync.lastBackground
-                                          : "Háttérszinkron még nem futott."
-                multiline: true
-            }
-            ActivityIndicator { running: sync.busy; visible: sync.busy }
-            Label {
-                text: sync.log
-                multiline: true
-                textStyle.base: SystemDefaults.TextStyles.SmallText
+                Label {
+                    text: background.minutes > 0 ? qsTr("Background sync: every %1 minutes").arg(background.minutes)
+                                                 : qsTr("Background sync: off")
+                }
+                Button {
+                    text: qsTr("Change interval (15 / 30 / 60 min / off)")
+                    onClicked: background.next()
+                }
+                Button {
+                    text: qsTr("Test background program")
+                    onClicked: background.tryNow()
+                }
+                Button {
+                    visible: sync.pending > 0
+                    text: qsTr("Approve changes: %1").arg(sync.pending)
+                    enabled: !sync.busy
+                    onClicked: sync.sendPending()
+                }
+                Label {
+                    text: sync.busy ? qsTr("Syncing...")
+                                    : (sync.lastSync ? qsTr("Last sync: %1").arg(sync.lastSync) : qsTr("Not synced yet."))
+                }
+                Label {
+                    text: sync.lastWake ? qsTr("Background program last started: %1").arg(sync.lastWake)
+                                        : qsTr("The background program has not started yet.")
+                    multiline: true
+                }
+                Label {
+                    text: sync.lastBackground ? qsTr("Last background sync: %1").arg(sync.lastBackground)
+                                              : qsTr("No background sync yet.")
+                    multiline: true
+                }
+                ActivityIndicator { running: sync.busy; visible: sync.busy }
+                Label {
+                    text: sync.log
+                    multiline: true
+                    textStyle.base: SystemDefaults.TextStyles.SmallText
+                }
             }
         }
     }

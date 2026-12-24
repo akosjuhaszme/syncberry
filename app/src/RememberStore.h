@@ -92,9 +92,6 @@ public:
     // Lets the next sync recreate the entries deleted on the phone whose task is
     // still in TickTick. Returns how many.
     int restoreDeleted();
-    // Read-only: logs what the public API reveals about a tag the user put on
-    // the entry titled "címkepróba".
-    void tagProbe(QString *log) const;
     // Removes the spike's "Remember Sync teszt" folder and its entries.
     void removeSpikeFolder(QString *log);
     int mappedCount() const;
