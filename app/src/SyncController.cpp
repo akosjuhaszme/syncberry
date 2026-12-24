@@ -103,7 +103,8 @@ static QList<TtWriteResult> runChanges(const QList<TtChange> &list, bool canDele
 typedef QPair<int, QString> TaskFate; // TtFate and its detail
 
 static QList<TaskFate> runFates(const QStringList &tasks, const QStringList &learned,
-                                const QStringList &closedProjects, const QByteArray &token)
+                                const QStringList &fetchedProjects, const QStringList &closedProjects,
+                                const QByteArray &token)
 {
     HttpTransport http;
     http.token = token;
@@ -111,7 +112,7 @@ static QList<TaskFate> runFates(const QStringList &tasks, const QStringList &lea
     for (int i = 0; i < tasks.size(); ++i) {
         TaskFate f;
         f.first = ttTaskFate(&http, tasks.at(i).section('|', 1), tasks.at(i).section('|', 0, 0),
-                             learned, closedProjects, &f.second);
+                             learned, fetchedProjects, closedProjects, &f.second);
         out << f;
     }
     return out;
@@ -149,7 +150,7 @@ SyncController::SyncController(Mode mode, QObject *parent)
       m_busy(false),
       m_written(0),
       m_errors(0),
-      m_heldDeletes(0),
+      m_decided(false),
       m_pending(0),
       m_pendingNotion(0),
       m_pendingBefore(0),
@@ -222,26 +223,53 @@ void SyncController::syncInBackground()
         append(QString::fromUtf8("Background program started and skipped the sync, there was one recently."));
     if (connected && isDue()) {
         append(QString::fromUtf8("Background program started."));
-        const QString interrupted = m_settings.value("backgroundStarted").toString();
-        if (!interrupted.isEmpty())
-            append(QString::fromUtf8("The previous background sync was cut short (started %1).").arg(interrupted));
-        m_settings.setValue("backgroundStarted", QDateTime::currentDateTime().toString("hh:mm:ss"));
-        m_settings.sync();
         syncNow();
     }
-    if (!m_busy) {
-        m_settings.remove("backgroundStarted");
+    if (!m_busy)
         emit backgroundDone();
-    }
 }
 
 void SyncController::abandon()
 {
-    append(QString::fromUtf8("The background sync took too long and was stopped."));
-    m_settings.setValue("lastRun", QDateTime::currentDateTime());
-    m_settings.remove("backgroundStarted");
+    const int seconds = m_busy ? m_startedAt.secsTo(QDateTime::currentDateTime()) : 0;
+    QString line = "The background sync took too long and was stopped";
+    if (m_busy)
+        line += " at: " + m_step;
+    line += ".";
+    if (seconds > 180)
+        line += QString(" The phone had paused it, %1 minutes passed.").arg(seconds / 60);
+    append(line);
+    // Not the current time, so that the next start of the timer is not skipped.
+    m_settings.setValue("lastRun", m_busy ? m_startedAt : QDateTime::currentDateTime());
     m_settings.sync();
+    if (m_busy && syncLockRefresh(dataFile("sync.lock").constData()))
+        QFile::remove(QFile::decodeName(dataFile("running")));
     unlock();
+}
+
+// Notes what the sync is doing, so that the next one can tell where this one ended.
+// False if this process was paused for so long that another sync has started.
+bool SyncController::step(const QString &name)
+{
+    if (!syncLockRefresh(dataFile("sync.lock").constData()))
+        return false;
+    m_step = name;
+    QFile file(QFile::decodeName(dataFile("running")));
+    if (file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        file.write((m_startedAt.toString("hh:mm:ss") + "|" + name).toUtf8());
+    return true;
+}
+
+void SyncController::overtaken()
+{
+    append("The phone had paused this sync, and another one has run since.");
+    tlsHttpClose();
+    m_approved = m_approvedNotion = 0;
+    m_settings.sync();
+    m_busy = false;
+    refresh();
+    if (m_mode == Background)
+        emit backgroundDone();
 }
 
 bool SyncController::lock()
@@ -275,6 +303,11 @@ QString SyncController::lastWake() const
 QString SyncController::lastBackground() const
 {
     return m_settings.value("lastBackground").toString();
+}
+
+QString SyncController::pendingList() const
+{
+    return (m_settings.value("pendingList").toStringList() + m_settings.value("pendingNotionList").toStringList()).join("\n");
 }
 
 bool SyncController::hasToken() const
@@ -328,6 +361,7 @@ void SyncController::clearNotionToken()
     m_settings.remove("notionToken");
     m_pendingNotion = 0;
     m_settings.setValue("pendingNotion", 0);
+    m_settings.remove("pendingNotionList");
     emit writeBackChanged();
     m_settings.sync();
     append("Notion token removed. The notes stay on the phone.");
@@ -407,6 +441,7 @@ void SyncController::disableWriteBack()
         append(QString::fromUtf8("Sending changes is off."));
     m_pending = 0;
     m_settings.setValue("pending", 0);
+    m_settings.remove("pendingList");
     m_settings.setValue("writeOff", true); // keeps what the write test found
     m_settings.sync();
     m_store.setWritable(QStringList());
@@ -531,11 +566,24 @@ void SyncController::syncNow()
     m_busy = true;
     emit busyChanged();
     m_started.start();
+    m_startedAt = QDateTime::currentDateTime();
+    QFile previous(QFile::decodeName(dataFile("running")));
+    if (previous.open(QIODevice::ReadOnly)) {
+        const QString left = QString::fromUtf8(previous.readAll());
+        previous.close();
+        if (left.contains('|'))
+            append(QString("The previous sync (started %1) did not finish, it stopped at: %2.")
+                       .arg(left.section('|', 0, 0), left.section('|', 1)));
+    }
+    step("reading Remember");
     m_settings.sync(); // the other program may have changed something
     m_pendingBefore = m_settings.value("pending").toInt() + m_settings.value("pendingNotion").toInt();
     m_store.setWritable(writable());
     m_closedProjects.clear();
-    m_heldDeletes = 0;
+    m_knownProjects.clear();
+    m_heldDeletes.clear();
+    m_waiting.clear();
+    m_decided = false;
     m_queue.clear();
     m_fetchedProjects.clear();
     m_seenTasks.clear();
@@ -564,6 +612,7 @@ void SyncController::syncNow()
         return;
     }
     routine("Loading lists...");
+    step("loading the TickTick lists");
     get("/project", SLOT(onProjectsReply()));
 }
 
@@ -581,7 +630,13 @@ void SyncController::onProjectsReply()
         finish(false);
         return;
     }
+    if (!step("reading the TickTick lists")) {
+        overtaken();
+        return;
+    }
     const QList<TtProject> projects = ttParseProjects(v);
+    for (int i = 0; i < projects.size(); ++i)
+        m_knownProjects.insert(projects.at(i).id);
     // The inbox is not in /project; it is reachable as /project/inbox/data.
     TtProject inbox;
     inbox.id = "inbox";
@@ -615,20 +670,31 @@ void SyncController::fetchNextProject()
         return;
     }
     m_current = m_queue.takeFirst();
+    if (!step("loading " + m_current.name)) {
+        overtaken();
+        return;
+    }
     get("/project/" + QString::fromLatin1(QUrl::toPercentEncoding(m_current.id)) + "/data",
         SLOT(onProjectDataReply()));
 }
 
 void SyncController::checkMissing()
 {
-    m_missing = m_store.missingTasks(m_fetchedProjects, m_seenTasks, &m_changes);
+    // Whether a list is gone is only certain if nothing went wrong.
+    m_goneLists.clear();
+    m_missing = m_store.missingTasks(m_fetchedProjects, m_seenTasks, &m_changes, m_knownProjects,
+                                     m_errors ? 0 : &m_goneLists);
+    if (!step("checking completed and deleted tasks")) {
+        overtaken();
+        return;
+    }
     if (m_missing.isEmpty()) {
         collectNewAndSend();
         return;
     }
     QFutureWatcher<QList<TaskFate> > *w = new QFutureWatcher<QList<TaskFate> >(this);
     connect(w, SIGNAL(finished()), this, SLOT(onMissingChecked()));
-    w->setFuture(QtConcurrent::run(runFates, m_missing, writable(), m_closedProjects,
+    w->setFuture(QtConcurrent::run(runFates, m_missing, writable(), QStringList(m_fetchedProjects.toList()), m_closedProjects,
                                    m_settings.value("token").toString().toLatin1()));
 }
 
@@ -637,8 +703,13 @@ void SyncController::onMissingChecked()
     QFutureWatcher<QList<TaskFate> > *w = static_cast<QFutureWatcher<QList<TaskFate> > *>(sender());
     w->deleteLater();
     const QList<TaskFate> fates = w->result();
-    int completed = 0, unknown = 0;
-    QString detail, log;
+    if (!step("applying completed and deleted tasks")) {
+        overtaken();
+        return;
+    }
+    int completed = 0;
+    bool listGone = false;
+    QString log;
     QStringList deleted;
     for (int i = 0; i < fates.size() && i < m_missing.size(); ++i) {
         const QString id = m_missing.at(i).section('|', 0, 0);
@@ -647,16 +718,17 @@ void SyncController::onMissingChecked()
             ++completed;
         } else if (fates.at(i).first == TtFateDeleted && !m_errors) { // it may have moved to a list that failed
             deleted << id;
+            listGone = listGone || m_goneLists.contains(m_missing.at(i).section('|', 1));
         } else {
-            ++unknown;
-            detail = fates.at(i).second;
+            log += QString("Not in the TickTick lists, stays on the phone (%1): %2\n")
+                       .arg(fates.at(i).second, m_store.titleOf(id));
         }
     }
-    const bool many = tooManyDeletes(deleted.size(), m_store.mappedCount());
+    const bool many = listGone || tooManyDeletes(deleted.size(), m_store.mappedCount());
     if (many && deleted.size() > m_approved) {
-        m_heldDeletes = deleted.size();
-        log += QString::fromUtf8("%1 tasks were deleted in TickTick. That is many at once, so they are "
-                                 "deleted from the phone only after you approve it.\n").arg(deleted.size());
+        m_heldDeletes = deleted;
+        log += QString::fromUtf8("%1 entries were deleted in TickTick. They are deleted from the phone "
+                                 "only after you approve it, the app shows which ones.\n").arg(deleted.size());
     } else {
         if (many)
             m_approved -= deleted.size(); // the rest of the approval is for sendChanges()
@@ -665,9 +737,6 @@ void SyncController::onMissingChecked()
     }
     if (completed)
         log += QString::fromUtf8("%1 tasks completed in TickTick, marked completed on the phone too.\n").arg(completed);
-    if (unknown)
-        log += QString::fromUtf8("%1 tasks are not in the TickTick lists, but it is unclear why (%2), "
-                                 "so they stay on the phone.\n").arg(unknown).arg(detail);
     if (!log.isEmpty())
         append(log.trimmed());
     collectNewAndSend();
@@ -687,6 +756,11 @@ void SyncController::collectNewAndSend()
 
 void SyncController::onProjectDataReply()
 {
+    if (!step("writing " + m_current.name)) {
+        sender()->deleteLater();
+        overtaken();
+        return;
+    }
     QByteArray body;
     if (!checkReply(sender(), &body)) {
         append("Skipped: " + m_current.name);
@@ -772,7 +846,13 @@ void SyncController::sendChanges()
     }
     const bool few = n <= kMaxUnapproved && !older && !asks && !tooManyDeletes(deletes.size(), m_store.mappedCount());
     const bool allowed = writeBack() && (few || n <= m_approved);
-    m_pending = m_heldDeletes + (writeBack() && !allowed ? n : 0);
+    m_pending = m_heldDeletes.size() + (writeBack() && !allowed ? n : 0);
+    m_decided = true;
+    for (int i = 0; i < n && writeBack() && !allowed; ++i) {
+        const TtChange &c = m_changes.toSend.at(i);
+        m_waiting << QString(c.isNew() ? "New in TickTick: %1" : c.remove ? "Delete in TickTick: %1"
+                             : c.isEdit() ? "Change in TickTick: %1" : "Complete in TickTick: %1").arg(c.label);
+    }
     m_settings.setValue("pending", m_pending);
     emit writeBackChanged();
     if (!n || !allowed) {
@@ -791,6 +871,7 @@ void SyncController::sendChanges()
             m_store.aboutToCreate(m_changes.toSend.at(i));
     m_settings.sync(); // must not get lost if the system stops us while sending
     append(QString::fromUtf8("Sending %1 changes to TickTick...").arg(n));
+    step("sending changes to TickTick");
     QFutureWatcher<QList<TtWriteResult> > *w = new QFutureWatcher<QList<TtWriteResult> >(this);
     connect(w, SIGNAL(finished()), this, SLOT(onChangesSent()));
     w->setFuture(QtConcurrent::run(runChanges, m_changes.toSend, writable().contains("delete"),
@@ -816,6 +897,8 @@ void SyncController::onChangesSent()
     QFutureWatcher<QList<TtWriteResult> > *w = static_cast<QFutureWatcher<QList<TtWriteResult> > *>(sender());
     w->deleteLater();
     const QList<TtWriteResult> results = w->result();
+    m_settings.sync();
+    const bool alone = step("applying what TickTick answered");
     bool damaged = false;
     for (int i = 0; i < results.size() && i < m_changes.toSend.size(); ++i) {
         const TtChange &c = m_changes.toSend.at(i);
@@ -851,7 +934,10 @@ void SyncController::onChangesSent()
         setWritable(works);
         append(QString::fromUtf8("Sending edits was turned off to be safe."));
     }
-    finish(m_errors == 0);
+    if (alone)
+        finish(m_errors == 0);
+    else
+        overtaken();
 }
 
 void SyncController::finish(bool ok)
@@ -859,6 +945,10 @@ void SyncController::finish(bool ok)
     m_tickTickOk = ok;
     if (!hasNotion()) {
         done(ok);
+        return;
+    }
+    if (!step("syncing Notion")) {
+        overtaken();
         return;
     }
     routine("Loading Notion pages...");
@@ -873,6 +963,10 @@ void SyncController::finish(bool ok)
     const bool held = edits > kMaxUnapproved && edits > m_approvedNotion;
     m_pendingNotion = held ? edits : 0;
     m_settings.setValue("pendingNotion", m_pendingNotion);
+    QStringList waiting;
+    for (int i = 0; i < edits && held; ++i)
+        waiting << "Change in Notion: " + job.edits.at(i).title;
+    m_settings.setValue("pendingNotionList", waiting);
     emit writeBackChanged();
     if (held) {
         append(QString("%1 edited Notion notes are waiting for your approval.").arg(edits));
@@ -888,6 +982,8 @@ void SyncController::onNotionFetched()
     QFutureWatcher<NotionResult> *w = static_cast<QFutureWatcher<NotionResult> *>(sender());
     w->deleteLater();
     const NotionResult r = w->result();
+    m_settings.sync();
+    const bool alone = step("writing Notion notes");
     if (!r.tlsInfo.isEmpty())
         routine("Connection to Notion: " + r.tlsInfo);
     QString log;
@@ -910,6 +1006,10 @@ void SyncController::onNotionFetched()
         append("Notion: " + r.error);
     m_written += r.seen.size();
     m_errors += failed + !r.error.isEmpty();
+    if (!alone) {
+        overtaken();
+        return;
+    }
     done(m_tickTickOk && !failed && r.error.isEmpty());
 }
 
@@ -917,6 +1017,14 @@ void SyncController::done(bool ok)
 {
     tlsHttpClose();
     m_approved = m_approvedNotion = 0;
+    if (m_decided) { // now, because a note may only just have arrived from Notion
+        QStringList list;
+        for (int i = 0; i < m_heldDeletes.size(); ++i)
+            list << "Delete on the phone: " + m_store.describe(m_heldDeletes.at(i))
+                    + (m_notion.hasTitle(m_store.titleOf(m_heldDeletes.at(i))) ? ", also in Notion" : "");
+        m_settings.setValue("pendingList", list + m_waiting);
+        emit writeBackChanged();
+    }
     const QDateTime now = QDateTime::currentDateTime();
     const QString shown = now.toString("yyyy.MM.dd hh:mm");
     m_settings.setValue("lastRun", now);
@@ -931,12 +1039,12 @@ void SyncController::done(bool ok)
         append(QString("Finished with errors (%1).").arg(m_errors));
     }
     if (m_mode == Background) {
-        m_settings.remove("backgroundStarted");
         const int waiting = m_settings.value("pending").toInt() + m_settings.value("pendingNotion").toInt();
         if (waiting > m_pendingBefore)
             emit approvalNeeded(waiting);
     }
     m_settings.sync();
+    QFile::remove(QFile::decodeName(dataFile("running")));
     unlock();
     m_busy = false;
     emit busyChanged();

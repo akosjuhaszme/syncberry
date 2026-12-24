@@ -21,6 +21,11 @@ static QString contentHash(const NotebookEntry &entry)
     return notionHash(entry.title(), rememberPlainText(entry));
 }
 
+static QString oldHash(const NotebookEntry &entry)
+{
+    return notionOldHash(entry.title(), rememberPlainText(entry));
+}
+
 static QStringList keysOf(const char *group)
 {
     QSettings s;
@@ -34,7 +39,8 @@ bool NotionStore::isOurs(const NotebookEntry &entry, const QVariantMap &base) co
     return entry.isValid()
         && (ttFormatDate(entry.creationDateTime()) == base.value("created").toString()
             || entry.title().simplified() == base.value("title").toString().simplified()
-            || contentHash(entry) == base.value("hash").toString());
+            || contentHash(entry) == base.value("hash").toString()
+            || oldHash(entry) == base.value("hash").toString());
 }
 
 QSet<QString> NotionStore::linkedEntries() const
@@ -66,6 +72,32 @@ void NotionStore::forget(const QString &pageId)
     m_settings.remove("notionBase/" + pageId);
 }
 
+// Up to 0.7.0 the line that names Notion was the last one.
+void NotionStore::moveMark(const QString &pageId, NotebookEntry entry, const QVariantMap &base)
+{
+    const QString text = rememberPlainText(entry);
+    const QString hash = base.value("hash").toString();
+    if ((oldHash(entry) != hash && contentHash(entry) != hash) // edited on the phone, moved after it was sent
+            || text.startsWith(notionNoteText(QString()).trimmed()) || notionPageText(text) == text)
+        return;
+    NotebookEntryDescription d;
+    d.setText(notionNoteText(notionPageText(text).trimmed()));
+    entry.setDescription(d);
+    if (m_service->updateNotebookEntry(entry, entry.parentNotebookId()) != NotebookServiceResult::Success)
+        return;
+    const NotebookEntry written = m_service->notebookEntry(entry.id());
+    save(pageId, written.isValid() ? written : entry, base.value("edited").toString());
+}
+
+bool NotionStore::hasTitle(const QString &title) const
+{
+    const QStringList pages = keysOf("notionEntry");
+    for (int i = 0; i < pages.size(); ++i)
+        if (m_settings.value("notionBase/" + pages.at(i)).toMap().value("title").toString().simplified() == title.simplified())
+            return true;
+    return false;
+}
+
 void NotionStore::checkPhone(QString *log)
 {
     QMap<QString, QString> missing; // content hash -> page id
@@ -74,8 +106,10 @@ void NotionStore::checkPhone(QString *log)
         const QVariantMap base = m_settings.value("notionBase/" + pages.at(i)).toMap();
         const NotebookEntry e = m_service->notebookEntry(
             NotebookEntryId(m_settings.value("notionEntry/" + pages.at(i)).toString()));
-        if (isOurs(e, base))
+        if (isOurs(e, base)) {
+            moveMark(pages.at(i), e, base);
             continue;
+        }
         m_settings.remove("notionEntry/" + pages.at(i));
         missing.insertMulti(base.value("hash").toString(), pages.at(i));
     }
@@ -93,7 +127,9 @@ void NotionStore::checkPhone(QString *log)
             if (linked.contains(entries.at(i).id().toString()))
                 continue;
             const NotebookEntry e = m_service->notebookEntry(entries.at(i).id());
-            const QString hash = e.isValid() ? contentHash(e) : QString();
+            QString hash = e.isValid() ? contentHash(e) : QString();
+            if (e.isValid() && !missing.contains(hash))
+                hash = oldHash(e);
             if (!missing.contains(hash))
                 continue;
             const QString page = missing.take(hash);
@@ -201,7 +237,8 @@ bool NotionStore::write(const NotionPage &page, QString *log)
             save(page.id, entry, edited);
             return true;
         }
-        if (wanted == base.value("hash").toString()) { // only edited on the phone
+        if (wanted == base.value("hash").toString()
+                || notionOldHash(page.title, notionOldNoteText(page.text)) == base.value("hash").toString()) { // only edited on the phone
             QVariantMap b = base;
             b.insert("edited", edited);
             m_settings.setValue("notionBase/" + page.id, b);

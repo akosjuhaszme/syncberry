@@ -113,6 +113,11 @@ NavigationPane {
                     text: qsTr("Test background program")
                     onClicked: background.tryNow()
                 }
+                Label {
+                    visible: sync.pending > 0
+                    text: qsTr("Waiting for your approval:") + "\n" + sync.pendingList
+                    multiline: true
+                }
                 Button {
                     visible: sync.pending > 0
                     text: qsTr("Approve changes: %1").arg(sync.pending)

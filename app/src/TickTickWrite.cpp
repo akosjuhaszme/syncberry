@@ -66,17 +66,43 @@ static bool readsDeleted(const QString &reading, const QStringList &learned)
     return reading == QLatin1String("404") || reading == QLatin1String("flag") || learned.contains("gone:" + reading);
 }
 
+static bool isGoneFrom(TtTransport *http, const QString &projectId, const QString &taskId)
+{
+    QByteArray body;
+    QString error;
+    const QString list = projectId.startsWith("inbox") ? QString("inbox") : projectId;
+    const int status = http->request("GET", "/project/" + QString::fromLatin1(QUrl::toPercentEncoding(list)) + "/data",
+                                     QByteArray(), &body, &error);
+    return ok(status) && parseMap(body).contains("tasks") && !body.contains(taskId.toUtf8());
+}
+
 TtFate ttTaskFate(TtTransport *http, const QString &projectId, const QString &taskId,
-                  const QStringList &learned, const QStringList &otherProjects, QString *detail)
+                  const QStringList &learned, const QStringList &fetchedProjects,
+                  const QStringList &otherProjects, QString *detail)
 {
     QVariantMap raw;
     *detail = taskReading(http, projectId, taskId, &raw);
     if (*detail == QLatin1String("done"))
         return TtFateCompleted;
-    if (!readsDeleted(*detail, learned))
+    const bool deleted = readsDeleted(*detail, learned);
+    const QString now = raw.value("projectId").toString();
+    // The inbox may be known by its short name only.
+    if (!raw.isEmpty() && now != projectId && !(projectId == QLatin1String("inbox") && now.startsWith("inbox"))) {
+        if (!fetchedProjects.contains(now) && !(now.startsWith("inbox") && fetchedProjects.contains("inbox"))) {
+            *detail = "moved to a list that TickTick does not show to SyncBerry";
+            return TtFateUnknown;
+        }
+        // Moved, then deleted? Only if its new list does not have it now either.
+        if (!deleted || !isGoneFrom(http, now, taskId)) {
+            *detail = "moved to another list just now";
+            return TtFateUnknown;
+        }
+    }
+    if (!deleted) {
+        if (*detail == QLatin1String("open"))
+            *detail = "TickTick says it is open, but its list does not have it";
         return TtFateUnknown;
-    if (!raw.isEmpty() && raw.value("projectId").toString() != projectId)
-        return TtFateUnknown; // moved to a list that was not fetched
+    }
     for (int i = 0; i < otherProjects.size(); ++i) {
         const QString other = taskReading(http, otherProjects.at(i), taskId, &raw);
         if (other != QLatin1String("404") && other != QLatin1String("flag") && other != QLatin1String("empty")) {
@@ -399,12 +425,7 @@ static void tryDelete(TtTransport *http, QStringList *works, QStringList *log)
     bool good = reading == QLatin1String("404") || reading == QLatin1String("flag");
     if (reading == QLatin1String("open") || reading == QLatin1String("empty")) {
         // Still readable: it counts as deleted if its list no longer has it.
-        QByteArray body;
-        QString error;
-        const QString list = t.projectId.startsWith("inbox") ? QString("inbox") : t.projectId;
-        const int status = http->request("GET", "/project/" + QString::fromLatin1(QUrl::toPercentEncoding(list)) + "/data",
-                                         QByteArray(), &body, &error);
-        good = ok(status) && parseMap(body).contains("tasks") && !body.contains(t.id.toUtf8());
+        good = isGoneFrom(http, t.projectId, t.id);
         if (good)
             *works << "gone:" + reading;
     }

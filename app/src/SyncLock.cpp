@@ -11,6 +11,7 @@
 #include <sys/types.h>
 #include <time.h>
 #include <unistd.h>
+#include <utime.h>
 
 static const long kMaxAge = 600; // seconds
 
@@ -58,6 +59,11 @@ bool syncLockAcquire(const char *path)
         unlink(path);
     }
     return false;
+}
+
+bool syncLockRefresh(const char *path)
+{
+    return owner(path) == long(getpid()) && utime(path, 0) == 0;
 }
 
 void syncLockRelease(const char *path)
