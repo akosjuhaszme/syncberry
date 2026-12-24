@@ -20,8 +20,18 @@ file(GLOB MBEDTLS_SOURCES "${MBEDTLS_DIR}/library/*.c")
 add_library(mbedtls_bundled STATIC ${MBEDTLS_SOURCES})
 target_include_directories(mbedtls_bundled PUBLIC "${MBEDTLS_DIR}/include" PRIVATE "${MBEDTLS_DIR}/library")
 
-qt4_wrap_cpp(MOC_SOURCES src/SyncController.h)
-add_executable(syncberry src/main.cpp src/SyncController.cpp src/RememberStore.cpp src/TickTickParse.cpp src/TickTickWrite.cpp src/TlsHttp.cpp ${MOC_SOURCES})
-target_include_directories(syncberry PRIVATE src)
-target_link_libraries(syncberry PRIVATE
-    bbcascades bbpim bbsystem bbdata bb QtDeclarative QtScript QtSvg QtSql QtXmlPatterns QtGui QtNetwork mbedtls_bundled socket QtCore)
+# Shared by the app and its background program.
+qt4_wrap_cpp(CORE_MOC src/SyncController.h)
+add_library(synccore STATIC src/SyncController.cpp src/RememberStore.cpp src/TickTickParse.cpp src/TickTickWrite.cpp src/TlsHttp.cpp src/SyncLock.cpp ${CORE_MOC})
+target_include_directories(synccore PUBLIC src)
+target_link_libraries(synccore PUBLIC mbedtls_bundled)
+
+qt4_wrap_cpp(APP_MOC src/BackgroundTimer.h)
+add_executable(syncberry src/main.cpp src/BackgroundTimer.cpp ${APP_MOC})
+target_link_libraries(syncberry PRIVATE synccore
+    bbcascades bbpim bbsystem bbdata bb QtDeclarative QtScript QtSvg QtSql QtXmlPatterns QtGui QtNetwork socket QtCore)
+
+qt4_wrap_cpp(HEADLESS_MOC src/HeadlessRunner.h)
+add_executable(syncberry-headless src/headless.cpp src/HeadlessRunner.cpp ${HEADLESS_MOC})
+target_link_libraries(syncberry-headless PRIVATE synccore
+    bbpim bbsystem bbdata bbplatform bb QtDeclarative QtScript QtSvg QtSql QtXmlPatterns QtGui QtNetwork socket QtCore)

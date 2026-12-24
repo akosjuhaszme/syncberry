@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "BackgroundTimer.h"
 #include "SyncController.h"
 
 #include <QTextCodec>
@@ -16,9 +17,14 @@ Q_DECL_EXPORT int main(int argc, char **argv)
     Application app(argc, argv);
     QCoreApplication::setOrganizationName("SyncBerry");
     QCoreApplication::setApplicationName("SyncBerry");
-    SyncController sync;
+    SyncController sync(SyncController::Foreground);
+    BackgroundTimer background;
+    QObject::connect(&background, SIGNAL(message(QString)), &sync, SLOT(note(QString)));
+    background.apply();
+    QObject::connect(&app, SIGNAL(fullscreen()), &sync, SLOT(refresh()));
     QmlDocument *qml = QmlDocument::create("asset:///main.qml").parent(&app);
     qml->setContextProperty("sync", &sync);
+    qml->setContextProperty("background", &background);
     AbstractPane *root = qml->createRootObject<AbstractPane>();
     Application::instance()->setScene(root);
     return Application::exec();

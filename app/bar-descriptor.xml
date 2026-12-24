@@ -2,7 +2,7 @@
 <qnx xmlns="http://www.qnx.com/schemas/application/1.0">
     <id>com.github.akosjuhaszme.syncberry</id>
     <name>SyncBerry</name>
-    <versionNumber>0.3.1</versionNumber>
+    <versionNumber>0.4.0</versionNumber>
     <buildId>1</buildId>
     <author>akosjuhaszme</author>
     <initialWindow>
@@ -11,13 +11,36 @@
     <!-- Used by CI (bb10-build with BB10_CONFIGURATION=Device-CMake). -->
     <configuration name="Device-CMake">
         <platformArchitecture>armle-v7</platformArchitecture>
-        <asset path="build/cmake/arm/o.le-v7-g/syncberry" entry="true" type="Qnx/Elf">syncberry</asset>
+        <asset entryPointId="SyncBerryUi" path="build/cmake/arm/o.le-v7-g/syncberry" entry="true" type="Qnx/Elf">syncberry</asset>
+        <asset entryPointId="SyncBerryHeadless" path="build/cmake/arm/o.le-v7-g/syncberry-headless" type="Qnx/Elf">syncberry-headless</asset>
     </configuration>
+    <entryPoint id="SyncBerryUi">
+        <name>SyncBerryUi</name>
+    </entryPoint>
+    <entryPoint id="SyncBerryHeadless">
+        <name>SyncBerryHeadless</name>
+        <entryPointType>Qnx/Elf</entryPointType>
+    </entryPoint>
+    <!-- Started by the timer that src/BackgroundTimer.cpp registers under this id. -->
+    <invoke-target id="com.github.akosjuhaszme.syncberry.headless" system="false">
+        <invoke-target-type>application.headless</invoke-target-type>
+        <invoke-target-name>SyncBerry</invoke-target-name>
+        <entry-point-id>SyncBerryHeadless</entry-point-id>
+        <filter>
+            <action>bb.action.system.TIMER_FIRED</action>
+            <mime-type>application/vnd.blackberry.system.event.TIMER_FIRED</mime-type>
+        </filter>
+    </invoke-target>
     <icon>
         <image>assets/icon.png</image>
     </icon>
     <asset path="assets">assets</asset>
     <permission system="true">run_native</permission>
+    <!-- Lets the timer start syncberry-headless; it runs shortly, then quits. -->
+    <permission system="true">_sys_run_headless</permission>
+    <!-- A minimised app may finish its sync and keep its own timer. -->
+    <permission>run_when_backgrounded</permission>
+    <permission>post_notification</permission>
     <permission>access_pimdomain_notebooks</permission>
     <env var="LD_LIBRARY_PATH" value="app/native/lib:/usr/lib/qt4/lib"/>
 </qnx>
