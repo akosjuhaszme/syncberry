@@ -16,7 +16,7 @@ static const char *kCaFile = "app/native/assets/cacert.pem";
 
 static const int kMaxUnapproved = 5;
 // Raised when the write test covers more, so that write-back has to pass it again.
-static const int kWriteTest = 2;
+static const int kWriteTest = 3;
 
 // Runs on a worker thread. BB10's own TLS stack (Qt 4 + system OpenSSL) fails the
 // handshake with api.ticktick.com, so the bundled Mbed TLS is used instead.
@@ -25,7 +25,7 @@ static TlsHttpResult runRequest(const char *method, const QString &path, const Q
     std::vector<std::string> headers;
     headers.push_back("Authorization: Bearer " + std::string(token.constData(), token.size()));
     headers.push_back("Accept: application/json");
-    headers.push_back("User-Agent: SyncBerry/0.2.3 (BlackBerry 10)");
+    headers.push_back("User-Agent: SyncBerry/0.2.4 (BlackBerry 10)");
     return tlsHttpRequest(method, kApiHost, std::string((QString::fromLatin1(kApiBase) + path).toUtf8().constData()),
                           headers, std::string(json.constData(), json.size()), kCaFile, 30000);
 }
@@ -97,7 +97,7 @@ SyncController::SyncController(QObject *parent)
     else if (!QFile::exists(QString::fromLatin1(kCaFile)))
         append(QString::fromUtf8("Hiba: hiányzik a tanúsítványfájl."));
 
-    append("SyncBerry 0.2.3");
+    append("SyncBerry 0.2.4");
     append(hasToken() ? "Token beállítva. Nyomd meg a Szinkron gombot."
                       : "Add meg a TickTick API tokent (TickTick web: Beállítások > Fiók > API Token).");
 

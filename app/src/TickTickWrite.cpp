@@ -80,7 +80,7 @@ static QByteArray normalized(const QString &key, const QVariant &v)
 // Fields the server maintains itself.
 static bool isServerField(const QString &key)
 {
-    static const char *const names[] = { "etag", "modifiedTime", "createdTime", "completedTime",
+    static const char *const names[] = { "etag", "etimestamp", "modifiedTime", "createdTime", "completedTime",
                                          "focusSummaries", "creator", "deleted", "isFloating" };
     for (size_t i = 0; i < sizeof names / sizeof names[0]; ++i)
         if (key == QLatin1String(names[i]))
