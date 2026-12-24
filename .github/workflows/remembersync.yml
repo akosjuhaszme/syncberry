@@ -28,6 +28,8 @@ jobs:
         env:
           BB10_CONFIGURATION: Device-CMake
         run: bb10-build app
+      - name: Show the package manifest
+        run: python3 -c "import zipfile,glob; z=zipfile.ZipFile(glob.glob('app/build/*.bar')[0]); print(z.read('META-INF/MANIFEST.MF').decode())"
       - uses: actions/upload-artifact@v4
         with:
           name: remembersync-dev-bar

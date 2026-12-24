@@ -20,9 +20,14 @@ public:
     int minutes() const;
     // Steps through 30, 60, 0 and 15 minutes.
     Q_INVOKABLE void next();
+    // Starts the background program right away: tells a program that cannot
+    // start from a timer that does not fire.
+    Q_INVOKABLE void tryNow();
 
 public slots:
-    // Registers the timer again: an app update may have dropped it.
+    // Registers the timer unless it is known to work or was registered just now;
+    // registering starts the waiting time over.
+    void ensure();
     void apply();
 
 signals:
@@ -32,6 +37,7 @@ signals:
 private slots:
     void onDeregistered();
     void onRegistered();
+    void onTried();
 
 private:
     void registerTimer();

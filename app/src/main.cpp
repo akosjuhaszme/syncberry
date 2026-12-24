@@ -20,7 +20,7 @@ Q_DECL_EXPORT int main(int argc, char **argv)
     SyncController sync(SyncController::Foreground);
     BackgroundTimer background;
     QObject::connect(&background, SIGNAL(message(QString)), &sync, SLOT(note(QString)));
-    background.apply();
+    background.ensure();
     QObject::connect(&app, SIGNAL(fullscreen()), &sync, SLOT(refresh()));
     QmlDocument *qml = QmlDocument::create("asset:///main.qml").parent(&app);
     qml->setContextProperty("sync", &sync);

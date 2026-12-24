@@ -189,7 +189,15 @@ void SyncController::onAutoSync()
 void SyncController::syncInBackground()
 {
     m_settings.sync();
+    // First of all, so that a crash later on cannot look like a missing start.
+    m_settings.setValue("lastWake", QDateTime::currentDateTime().toString("yyyy.MM.dd hh:mm"));
+    m_settings.sync();
+    if (!hasToken())
+        append(QString::fromUtf8("A háttérprogram elindult, de nincs token."));
+    else if (!isDue())
+        append(QString::fromUtf8("A háttérprogram elindult, de nemrég volt szinkron, ezért kihagyta."));
     if (hasToken() && isDue()) {
+        append(QString::fromUtf8("A háttérprogram elindult."));
         const QString interrupted = m_settings.value("backgroundStarted").toString();
         if (!interrupted.isEmpty())
             append(QString::fromUtf8("Az előző háttérszinkron félbeszakadt (indult: %1).").arg(interrupted));
@@ -231,6 +239,11 @@ void SyncController::refresh()
     emit logChanged();
     emit busyChanged();
     emit writeBackChanged();
+}
+
+QString SyncController::lastWake() const
+{
+    return m_settings.value("lastWake").toString();
 }
 
 QString SyncController::lastBackground() const
@@ -463,7 +476,8 @@ void SyncController::syncNow()
         return;
     }
     if (!lock()) {
-        routine(QString::fromUtf8("Épp fut egy szinkron a háttérben, próbáld újra egy perc múlva."));
+        append(QString::fromUtf8(m_mode == Background ? "Az app épp szinkronizál, a háttérprogram kihagyta."
+                                                      : "Épp fut egy szinkron a háttérben, próbáld újra egy perc múlva."));
         m_approved = 0;
         return;
     }
