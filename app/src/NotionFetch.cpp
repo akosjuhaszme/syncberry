@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "NotionFetch.h"
+#include "NotionEdit.h"
+#include "TickTickParse.h"
 #include "TlsHttp.h"
 #include "Version.h"
 
@@ -27,14 +29,15 @@ struct Client {
     int request(const char *method, const QByteArray &path, const QByteArray &json, QVariantMap *reply, QString *error);
 };
 
-// Every request here only reads, so all of them, the POST for searching too, can be repeated.
+// Only what reads is repeated after a server error; the POST here is a search.
 int Client::request(const char *method, const QByteArray &path, const QByteArray &json, QVariantMap *reply, QString *error)
 {
     TlsHttpResult r;
     for (int attempt = 0; ; ++attempt) {
         usleep(kPause * 1000);
         r = tlsHttpRequest(method, kHost, path.constData(), headers, std::string(json.constData(), json.size()), caFile, kTimeout);
-        const bool temporary = r.error.empty() && (r.status == 429 || (r.status >= 500 && r.status <= 599));
+        const bool reads = qstrcmp(method, "PATCH") != 0;
+        const bool temporary = r.error.empty() && (r.status == 429 || (reads && r.status >= 500 && r.status <= 599));
         const int wait = r.retryAfter > 0 ? r.retryAfter : 2;
         if (!temporary || attempt == 1 || wait > kMaxWait || clock.elapsed() + wait * 1000 >= budgetMs)
             break;
@@ -52,7 +55,7 @@ int Client::request(const char *method, const QByteArray &path, const QByteArray
     if (r.status == 401)
         *error = "the token is invalid or has expired";
     else if (r.status == 403)
-        *error = "the connection needs the \"Read content\" capability";
+        *error = QString("the connection needs the \"%1 content\" capability").arg(qstrcmp(method, "PATCH") ? "Read" : "Update");
     else if (r.status != 200)
         *error = QString("HTTP %1 %2").arg(r.status).arg(reply->value("message").toString().left(200));
     else if (!valid)
@@ -69,6 +72,122 @@ static bool isId(const QString &id)
     return !id.isEmpty();
 }
 
+static QByteArray pagePath(const QString &id)
+{
+    return "/v1/pages/" + id.toLatin1();
+}
+
+// Returns the HTTP status; *truncated also if the text is too long for a note.
+static int readText(Client *http, const QString &id, QString *markdown, QString *text, bool *truncated, QString *error)
+{
+    QVariantMap reply;
+    const int status = http->request("GET", pagePath(id) + "/markdown?markdown_version=v1", QByteArray(), &reply, error);
+    if (status == 200 && !reply.contains("markdown")) {
+        *error = "no text in the answer";
+        return -1;
+    }
+    *markdown = reply.value("markdown").toString();
+    *truncated = reply.value("truncated").toBool() || markdown->size() > 4 * kMaxText;
+    *text = notionMarkdownToText(markdown->left(4 * kMaxText));
+    *truncated = *truncated || text->size() > kMaxText;
+    return status;
+}
+
+// False if the page has to be handled as one that changed in Notion.
+static bool sendEdit(Client *http, const NotionEdit &edit, NotionSent *sent)
+{
+    sent->id = edit.id;
+    sent->title = edit.title;
+    sent->hash = edit.hash;
+    sent->keepTrying = true;
+    QVariantMap reply;
+    int status = http->request("GET", pagePath(edit.id), QByteArray(), &reply, &sent->problem);
+    if (status == 404)
+        return false;
+    if (status != 200)
+        return true;
+    const NotionPage page = notionParsePage(reply);
+    if (page.id.isEmpty() || page.trashed)
+        return false;
+    QString markdown, text;
+    bool truncated = false;
+    if (readText(http, edit.id, &markdown, &text, &truncated, &sent->problem) != 200)
+        return true;
+    const QString title = edit.title.simplified();
+    // Also true if an earlier sync sent the edit but the answer got lost.
+    if (title == page.title && notionSameText(text, edit.text))
+        return true;
+    if (notionHash(page.title, notionNoteText(text)) != edit.baseHash
+            && (edit.baseEdited.isEmpty() || edit.baseEdited != page.edited))
+        return false;
+
+    sent->keepTrying = false;
+    if (truncated) {
+        sent->problem = "the page is too long";
+        return true;
+    }
+    if (title.isEmpty()) {
+        sent->problem = "the title is empty";
+        return true;
+    }
+    QVariantMap change;
+    if (QString(markdown).remove("<empty-block/>").trimmed().isEmpty()) {
+        QVariantMap content;
+        content.insert("new_str", notionFromText(edit.text));
+        change.insert("type", "replace_content");
+        change.insert("replace_content", content);
+    } else {
+        QList<NotionReplacement> replacements;
+        sent->problem = notionMerge(markdown, edit.text, &replacements);
+        if (!sent->problem.isEmpty())
+            return true;
+        QVariantList updates;
+        for (int i = 0; i < replacements.size(); ++i) {
+            QVariantMap update;
+            update.insert("old_str", replacements.at(i).first);
+            update.insert("new_str", replacements.at(i).second);
+            updates << update;
+        }
+        QVariantMap content;
+        content.insert("content_updates", updates);
+        change.insert("type", "update_content");
+        change.insert("update_content", content);
+    }
+    if (!http->timeLeft()) {
+        sent->problem = "no time left";
+        sent->keepTrying = true;
+        return true;
+    }
+    if (!notionSameText(text, edit.text)) {
+        status = http->request("PATCH", pagePath(edit.id) + "/markdown", ttToJson(change), &reply, &sent->problem);
+        if (status != 200) {
+            sent->keepTrying = status != 400;
+            return true;
+        }
+        if (!notionSameText(notionMarkdownToText(reply.value("markdown").toString()), edit.text)) {
+            sent->problem = "Notion took over only a part of it";
+            sent->keepTrying = true;
+            return true;
+        }
+        sent->wrote = true;
+    }
+    if (title != page.title) {
+        QVariantMap content, part, property, properties, body;
+        content.insert("content", title);
+        part.insert("text", content);
+        property.insert("title", QVariantList() << part);
+        properties.insert("title", property); // the id of the title property is always "title"
+        body.insert("properties", properties);
+        status = http->request("PATCH", pagePath(edit.id), ttToJson(body), &reply, &sent->problem);
+        if (status != 200) {
+            sent->keepTrying = status != 400;
+            return true;
+        }
+        sent->wrote = true;
+    }
+    return true;
+}
+
 NotionResult notionFetch(const NotionJob &job)
 {
     NotionResult result;
@@ -80,6 +199,15 @@ NotionResult notionFetch(const NotionJob &job)
     http.caFile = job.caFile.constData();
     http.budgetMs = job.budgetMs;
     http.clock.start();
+
+    QSet<QString> settled; // pages whose text must not be read back in this sync
+    for (int i = 0; i < job.edits.size() && http.timeLeft(); ++i) {
+        NotionSent sent;
+        if (!isId(job.edits.at(i).id) || !sendEdit(&http, job.edits.at(i), &sent))
+            continue;
+        result.sent << sent;
+        settled.insert(sent.id);
+    }
 
     QList<NotionPage> changed;
     QString cursor;
@@ -105,7 +233,7 @@ NotionResult notionFetch(const NotionJob &job)
             if (p.trashed) {
                 if (job.known.contains(p.id))
                     result.trashed << p.id;
-            } else if (!job.skip.contains(p.id) && (!job.known.contains(p.id) || job.known.value(p.id) != p.edited)) {
+            } else if (!job.skip.contains(p.id) && !settled.contains(p.id) && (!job.known.contains(p.id) || job.known.value(p.id) != p.edited)) {
                 changed << p;
             }
         }
@@ -124,11 +252,10 @@ NotionResult notionFetch(const NotionJob &job)
             break;
         }
         NotionPage p = changed.at(i);
-        QVariantMap reply;
-        QString error;
-        const int status = http.request("GET", "/v1/pages/" + p.id.toLatin1() + "/markdown?markdown_version=v1",
-                                        QByteArray(), &reply, &error);
-        if (status != 200 || !reply.contains("markdown")) {
+        QString markdown, error;
+        bool truncated = false;
+        const int status = readText(&http, p.id, &markdown, &p.text, &truncated, &error);
+        if (status != 200) {
             ++result.failed;
             if (!status) { // no connection: the other pages would fail too
                 result.error = error;
@@ -137,8 +264,7 @@ NotionResult notionFetch(const NotionJob &job)
             }
             continue;
         }
-        p.text = notionMarkdownToText(reply.value("markdown").toString());
-        if (p.text.size() > kMaxText || reply.value("truncated").toBool())
+        if (truncated)
             p.text = p.text.left(kMaxText) + "\n\n(The rest of this page is only in Notion.)";
         result.changed << p;
     }
@@ -151,7 +277,7 @@ NotionResult notionFetch(const NotionJob &job)
             break;
         QVariantMap reply;
         QString error;
-        const int status = http.request("GET", "/v1/pages/" + it.key().toLatin1(), QByteArray(), &reply, &error);
+        const int status = http.request("GET", pagePath(it.key()), QByteArray(), &reply, &error);
         if (status == 200 && notionParsePage(reply).trashed)
             result.trashed << it.key();
         else if (status == 404)

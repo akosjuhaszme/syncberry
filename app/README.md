@@ -1,6 +1,6 @@
-# SyncBerry (v0.6): how the sync behaves
+# SyncBerry (v0.7): how the sync behaves
 
-TickTick ↔ BlackBerry 10 Remember, and Notion → Remember. Native Cascades app.
+TickTick ↔ BlackBerry 10 Remember, and Notion ↔ Remember. Native Cascades app.
 
 - **Sign-in:** personal TickTick API token (web: Settings > Account > API Token), stored on the phone.
 - **Folders:** task lists get their own Remember folders (`TickTick: <list>`). NOTE lists, and single notes in task lists (task `kind` = `NOTE`), go into the built-in "Unfiled Entries - Notes" folder.
@@ -19,9 +19,13 @@ Build: `.github/workflows/remembersync.yml`. bb10-build compiles, and the BlackB
 
 ## Notion
 
-- **Read-only:** pages shared with your Notion connection become notes in "Unfiled Entries - Notes", ending with a `— Notion` line. SyncBerry never writes to Notion, and never sends these notes to TickTick.
+- **From Notion:** pages shared with your Notion connection become notes in "Unfiled Entries - Notes", ending with a `— Notion` line. They are never sent to TickTick.
 - **Content:** plain text. Checkboxes, lists, tables, code and links stay readable; images and files appear only as `[image]` or `[file]`. Subpages are notes of their own. Database entries arrive without their properties. A note holds up to 20,000 characters.
-- **Edited on the phone:** the edit stays on the phone. If the page changes in Notion later, the note is updated and your version is kept as a copy.
+- **Edited on the phone:** the title and text go to Notion if the connection has the "Update content" capability. Only the changed characters or lines are replaced, so formatting elsewhere stays. `☐`, `☑` and `- ` at the start of a line become checkboxes and bullets.
+- **Not sent:** changes to links, mentions, images, tables or subpage lines, pages too long for one note, and an edit that removes most of the text. The log says why, and the edit stays on the phone.
+- **Changed on both sides:** Notion wins and the phone's version is kept as a copy.
+- **Many at once:** more than five edited notes need your approval.
+- **New notes** written on the phone do not go to Notion.
 - **Deleted on the phone:** the page stays in Notion and does not come back, unless you choose "Bring back entries deleted here".
 - **Moved to Notion's trash:** the note is deleted from the phone, unless you edited it there or attached something. A page that is no longer shared stays on the phone.
 - **Many pages:** Notion allows about three requests a second, so the first sync can take several rounds. Up to 1,000 pages are listed, newest first.
