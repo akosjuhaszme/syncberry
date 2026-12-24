@@ -50,16 +50,59 @@ bool iequalsPrefix(const std::string &line, const char *prefix)
     return true;
 }
 
+// Status and body framing from the header; false until it has arrived completely.
+// bodyLen < 0 means that the header does not tell the length.
+bool headerInfo(const std::string &raw, size_t *hdrEnd, long long *bodyLen, bool *chunked)
+{
+    const size_t end = raw.find("\r\n\r\n");
+    if (end == std::string::npos)
+        return false;
+    *hdrEnd = end + 4;
+    *bodyLen = -1;
+    *chunked = false;
+    size_t pos = raw.find("\r\n");
+    while (pos < end) {
+        const size_t next = raw.find("\r\n", pos + 2);
+        const std::string line = raw.substr(pos + 2, next - pos - 2);
+        if (iequalsPrefix(line, "content-length:"))
+            *bodyLen = atoll(line.c_str() + 15);
+        else if (iequalsPrefix(line, "transfer-encoding:") && line.find("chunked") != std::string::npos)
+            *chunked = true;
+        pos = next;
+    }
+    const size_t sp = raw.find(' ');
+    if (sp < end && atoi(raw.c_str() + sp + 1) == 204)
+        *bodyLen = 0;
+    return true;
+}
+
+// True once raw holds the whole answer. Some servers keep the connection open
+// despite "Connection: close", so waiting for its end would time out.
+bool responseComplete(const std::string &raw)
+{
+    size_t hdrEnd = 0;
+    long long bodyLen = -1;
+    bool chunked = false;
+    if (!headerInfo(raw, &hdrEnd, &bodyLen, &chunked))
+        return false;
+    if (chunked)
+        return raw.size() >= hdrEnd + 5 && raw.compare(raw.size() - 5, 5, "0\r\n\r\n") == 0
+            && (raw.size() == hdrEnd + 5 || raw.compare(raw.size() - 7, 2, "\r\n") == 0);
+    return bodyLen >= 0 && (long long)(raw.size() - hdrEnd) >= bodyLen;
+}
+
 // Splits raw response into status + body; decodes chunked transfer encoding.
 bool parseResponse(const std::string &raw, TlsHttpResult *r)
 {
-    const size_t hdrEnd = raw.find("\r\n\r\n");
-    if (hdrEnd == std::string::npos) {
+    size_t hdrEnd = 0;
+    long long bodyLen = -1;
+    bool chunked = false;
+    if (!headerInfo(raw, &hdrEnd, &bodyLen, &chunked)) {
         r->error = "hianyos HTTP valasz";
         return false;
     }
-    const std::string head = raw.substr(0, hdrEnd);
-    std::string body = raw.substr(hdrEnd + 4);
+    const std::string head = raw.substr(0, hdrEnd - 4);
+    std::string body = raw.substr(hdrEnd);
     const size_t sp = head.find(' ');
     if (head.compare(0, 5, "HTTP/") != 0 || sp == std::string::npos) {
         r->error = "nem HTTP valasz";
@@ -67,16 +110,11 @@ bool parseResponse(const std::string &raw, TlsHttpResult *r)
     }
     r->status = atoi(head.c_str() + sp + 1);
 
-    bool chunked = false;
-    size_t pos = head.find("\r\n");
-    while (pos != std::string::npos) {
-        const size_t next = head.find("\r\n", pos + 2);
-        const std::string line = head.substr(pos + 2, next == std::string::npos ? std::string::npos : next - pos - 2);
-        if (iequalsPrefix(line, "transfer-encoding:") && line.find("chunked") != std::string::npos)
-            chunked = true;
-        pos = next;
-    }
     if (!chunked) {
+        if (bodyLen >= 0 && (long long)body.size() < bodyLen) {
+            r->error = "csonka valasz";
+            return false;
+        }
         r->body = body;
         return true;
     }
@@ -217,6 +255,8 @@ TlsHttpResult tlsHttpRequest(const std::string &method, const std::string &host,
                 break;
             }
             raw.append((const char *)buf, size_t(ret));
+            if (responseComplete(raw))
+                break;
             if (raw.size() > 16u * 1024u * 1024u) { r.error = "tul nagy valasz"; break; }
         }
         mbedtls_ssl_close_notify(&ssl);
