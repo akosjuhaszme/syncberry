@@ -57,11 +57,15 @@ QList<NotionLine> notionLines(const QString &markdown);
 QString notionMarkdownToText(const QString &markdown);
 
 
-// The text of the note for a page: ends with a line that tells where it is from.
+// The text of the note for a page: starts with a line that tells where it is from,
+// because Remember shows the first line under the title in its lists.
 QString notionNoteText(const QString &pageText);
-// The reverse; keeps what was written after that line on the phone.
+// The reverse; that line may be anywhere, up to 0.7.0 it was the last one.
 QString notionPageText(const QString &noteText);
-// Equal for notes that differ in spacing only.
+// Equal for notes that differ only in spacing or the line above.
 QString notionHash(const QString &title, const QString &noteText);
+// As stored up to 0.7.0.
+QString notionOldNoteText(const QString &pageText);
+QString notionOldHash(const QString &title, const QString &noteText);
 
 #endif

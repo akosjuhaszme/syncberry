@@ -8,6 +8,7 @@
 #include "TickTickWrite.h"
 #include "TlsHttp.h"
 
+#include <QDateTime>
 #include <QList>
 #include <QMap>
 #include <QPair>
@@ -36,6 +37,7 @@ class SyncController : public QObject
     Q_PROPERTY(bool writeBack READ writeBack NOTIFY writeBackChanged)
     // Changes waiting for the user's approval because they are many or old.
     Q_PROPERTY(int pending READ pending NOTIFY writeBackChanged)
+    Q_PROPERTY(QString pendingList READ pendingList NOTIFY writeBackChanged) // one per line
 public:
     enum Mode {
         Foreground, // the app: syncs at start, on request and by its own timer
@@ -59,6 +61,7 @@ public:
     void abandon();
 
     bool writeBack() const;
+    QString pendingList() const;
     int pending() const { return m_pending + m_pendingNotion; }
 
     // The first time this tries writing on throwaway TickTick tasks; the result
@@ -101,6 +104,8 @@ private:
     void fetchNextProject();
     void finish(bool ok); // the TickTick part is done, Notion is next
     void done(bool ok);
+    bool step(const QString &name);
+    void overtaken();
     void checkMissing();
     void collectNewAndSend();
     void sendChanges();
@@ -136,7 +141,13 @@ private:
     QMap<QString, bb::pim::notebook::NotebookId> m_folders; // synced task lists
     QStringList m_closedProjects;
     QStringList m_missing; // "task id|project id", see RememberStore::missingTasks()
-    int m_heldDeletes; // entries deleted in TickTick, waiting for approval
+    QSet<QString> m_knownProjects; // every list TickTick has, closed ones too
+    QSet<QString> m_goneLists;     // lists with entries on the phone that TickTick no longer has
+    QStringList m_waiting;         // changes waiting for approval, for the user
+    bool m_decided;                // whether this sync got as far as deciding about them
+    QDateTime m_startedAt;
+    QString m_step;
+    QStringList m_heldDeletes; // entries deleted in TickTick, waiting for approval
     int m_pending;
     int m_pendingNotion; // edited notes waiting for approval
     int m_pendingBefore; // when the running sync started

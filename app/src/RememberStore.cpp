@@ -692,7 +692,8 @@ void RememberStore::forget(const QString &taskId)
 }
 
 QStringList RememberStore::missingTasks(const QSet<QString> &fetchedProjects, const QSet<QString> &seenTasks,
-                                        PhoneChanges *changes)
+                                        PhoneChanges *changes, const QSet<QString> &knownProjects,
+                                        QSet<QString> *goneLists)
 {
     QStringList out;
     m_settings.beginGroup("entry");
@@ -703,6 +704,15 @@ QStringList RememberStore::missingTasks(const QSet<QString> &fetchedProjects, co
         if (seenTasks.contains(id))
             continue;
         const QStringList v = m_settings.value("entry/" + id).toString().split('|');
+        if (v.size() == 2 && goneLists && !fetchedProjects.contains(v.at(1)) && !knownProjects.contains(v.at(1))
+                && !v.at(1).startsWith("inbox") && !m_settings.contains("hidden/" + id)) {
+            const NotebookEntry e = m_service->notebookEntry(NotebookEntryId(v.at(0)));
+            if (e.isValid() && e.status() != NotebookEntryStatus::Completed) {
+                out << id + "|" + v.at(1);
+                goneLists->insert(v.at(1));
+            }
+            continue;
+        }
         if (v.size() != 2 || !fetchedProjects.contains(v.at(1)))
             continue;
         if (m_settings.contains("hidden/" + id)) {
@@ -729,6 +739,24 @@ QStringList RememberStore::missingTasks(const QSet<QString> &fetchedProjects, co
         }
     }
     return out;
+}
+
+QString RememberStore::titleOf(const QString &taskId) const
+{
+    const NotebookEntry e = m_service->notebookEntry(
+        NotebookEntryId(m_settings.value("entry/" + taskId).toString().section('|', 0, 0)));
+    const QString title = (e.isValid() ? e.title() : base(taskId).value("title").toString()).simplified();
+    return title.isEmpty() ? QString("(untitled)") : title;
+}
+
+QString RememberStore::describe(const QString &taskId) const
+{
+    const NotebookEntry e = m_service->notebookEntry(
+        NotebookEntryId(m_settings.value("entry/" + taskId).toString().section('|', 0, 0)));
+    if (!e.isValid())
+        return titleOf(taskId);
+    const bool isNote = e.status() == NotebookEntryStatus::NotActionable;
+    return titleOf(taskId) + " (" + (isNote ? QString("note") : m_service->notebook(e.parentNotebookId()).name()) + ")";
 }
 
 void RememberStore::completeEntry(const QString &taskId)

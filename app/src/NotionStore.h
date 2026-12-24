@@ -26,6 +26,8 @@ public:
     void fillJob(NotionJob *job) const;
     // Notes edited on the phone that Notion does not have yet.
     QList<NotionEdit> phoneEdits() const;
+    // True if there is a note from Notion with this title.
+    bool hasTitle(const QString &title) const;
     // Writes the changes to Remember. Returns how many notes failed.
     int apply(const NotionResult &result, QString *log);
 
@@ -36,6 +38,7 @@ private:
     bool write(const NotionPage &page, QString *log);
     bool remove(const QString &pageId, QString *log);
     void forget(const QString &pageId);
+    void moveMark(const QString &pageId, bb::pim::notebook::NotebookEntry entry, const QVariantMap &base);
     void save(const QString &pageId, const bb::pim::notebook::NotebookEntry &entry, const QString &edited);
 
     bb::pim::notebook::NotebookService *m_service;

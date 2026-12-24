@@ -1,9 +1,15 @@
 // SPDX-License-Identifier: MIT
 #include "TlsHttp.h"
 
+#include <errno.h>
+#include <netdb.h>
+#include <netinet/in.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
+#include <unistd.h>
 
 #include <mbedtls/ctr_drbg.h>
 #include <mbedtls/entropy.h>
@@ -14,6 +20,8 @@
 #include <psa/crypto.h>
 
 namespace {
+
+const int kConnectTimeout = 15000; // ms
 
 std::string mbedErr(const char *what, int code)
 {
@@ -148,6 +156,50 @@ bool parseResponse(const std::string &raw, TlsHttpResult *r)
     return true;
 }
 
+// mbedtls_net_connect() waits as long as the system likes, which can be minutes
+// while the phone has no proper network.
+int connectWithin(mbedtls_net_context *net, const char *host, const char *port, int timeoutMs)
+{
+    signal(SIGPIPE, SIG_IGN); // as mbedtls_net_connect() does
+    struct addrinfo hints, *list = 0;
+    memset(&hints, 0, sizeof hints);
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    hints.ai_protocol = IPPROTO_TCP;
+    if (getaddrinfo(host, port, &hints, &list) != 0)
+        return MBEDTLS_ERR_NET_UNKNOWN_HOST;
+    int ret = MBEDTLS_ERR_NET_UNKNOWN_HOST;
+    for (struct addrinfo *a = list; a; a = a->ai_next) {
+        net->fd = socket(a->ai_family, a->ai_socktype, a->ai_protocol);
+        if (net->fd < 0) {
+            ret = MBEDTLS_ERR_NET_SOCKET_FAILED;
+            continue;
+        }
+        ret = MBEDTLS_ERR_NET_CONNECT_FAILED;
+        if (mbedtls_net_set_nonblock(net) == 0) {
+            bool connected = connect(net->fd, a->ai_addr, a->ai_addrlen) == 0;
+            if (!connected && errno == EINPROGRESS) {
+                int error = 0;
+                socklen_t size = sizeof error;
+                const int ready = mbedtls_net_poll(net, MBEDTLS_NET_POLL_WRITE, uint32_t(timeoutMs));
+                if (ready == 0)
+                    ret = MBEDTLS_ERR_SSL_TIMEOUT;
+                connected = ready > 0 && getsockopt(net->fd, SOL_SOCKET, SO_ERROR, &error, &size) == 0 && error == 0;
+            }
+            if (connected && mbedtls_net_set_block(net) == 0) {
+                ret = 0;
+                break;
+            }
+        }
+        close(net->fd);
+        net->fd = -1;
+        if (ret == MBEDTLS_ERR_SSL_TIMEOUT)
+            break; // the other addresses would take as long again
+    }
+    freeaddrinfo(list);
+    return ret;
+}
+
 struct Connection {
     std::string host; // as given by the caller, with the port
     mbedtls_net_context net;
@@ -208,7 +260,7 @@ std::string Connection::open(const std::string &hostPort, const std::string &caF
     ret = mbedtls_x509_crt_parse_file(&ca, caFile.c_str());
     if (ret < 0)
         return mbedErr("CA file", ret);
-    ret = mbedtls_net_connect(&net, name.c_str(), port.c_str(), MBEDTLS_NET_PROTO_TCP);
+    ret = connectWithin(&net, name.c_str(), port.c_str(), timeoutMs < kConnectTimeout ? timeoutMs : kConnectTimeout);
     if (ret != 0)
         return mbedErr("connect", ret);
     ret = mbedtls_ssl_config_defaults(&conf, MBEDTLS_SSL_IS_CLIENT,

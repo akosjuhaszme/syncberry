@@ -1,4 +1,4 @@
-# SyncBerry (v0.7): how the sync behaves
+# SyncBerry (v0.7.1): how the sync behaves
 
 TickTick ↔ BlackBerry 10 Remember, and Notion ↔ Remember. Native Cascades app.
 
@@ -12,14 +12,17 @@ TickTick ↔ BlackBerry 10 Remember, and Notion ↔ Remember. Native Cascades ap
 - **Stays on the phone:** the text of tasks with a checklist or description, completing a repeating task and its due date, reminders, and new entries outside the `TickTick: …` folders.
 - **Conflicts:** if both sides changed, TickTick wins and the phone's version is kept as a copy.
 - **Background sync:** every 30 minutes by default, also while the app is closed (15, 30, 60 minutes or off). A system timer starts `syncberry-headless`, which quits after one sync. Open the app once after an install, because that registers the timer. Changes waiting for approval cause a notification; the background program never approves them.
-- **Errors:** reading is repeated once if TickTick's server answers with a temporary error (HTTP 5xx). Writing is never repeated blindly.
+- **Approval:** the app lists the title of every entry that waits for your approval and what would happen to it. "also in Notion" means that a note from Notion has the same title.
+- **Deleted lists:** if a whole TickTick list is gone, its entries are deleted from the phone only after your approval.
+- **Interrupted syncs:** the phone may pause or close the app in the middle of a sync. The next sync logs where the previous one stopped and does the work again.
+- **Errors:** a connection that is not made within 15 seconds is given up. Reading is repeated once if TickTick's server answers with a temporary error (HTTP 5xx). Writing is never repeated blindly.
 - **Log:** `log.txt` in the app's own folder on the phone, written by both programs.
 
 Build: `.github/workflows/remembersync.yml`. bb10-build compiles, and the BlackBerry 10.3.1 SDK makes the package, because bb10-build's packager leaves out the background program.
 
 ## Notion
 
-- **From Notion:** pages shared with your Notion connection become notes in "Unfiled Entries - Notes", ending with a `— Notion` line. They are never sent to TickTick.
+- **From Notion:** pages shared with your Notion connection become notes in "Unfiled Entries - Notes", starting with a `— Notion` line, so that you can tell them apart in Remember's lists. (Up to 0.7.0 it was the last line; the app moves it.) They are never sent to TickTick.
 - **Content:** plain text. Checkboxes, lists, tables, code and links stay readable; images and files appear only as `[image]` or `[file]`. Subpages are notes of their own. Database entries arrive without their properties. A note holds up to 20,000 characters.
 - **Edited on the phone:** the title and text go to Notion if the connection has the "Update content" capability. Only the changed characters or lines are replaced, so formatting elsewhere stays. `☐`, `☑` and `- ` at the start of a line become checkboxes and bullets.
 - **Not sent:** changes to links, mentions, images, tables or subpage lines, pages too long for one note, and an edit that removes most of the text. The log says why, and the edit stays on the phone.

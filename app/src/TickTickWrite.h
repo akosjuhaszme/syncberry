@@ -64,10 +64,12 @@ TtWriteResult ttWriteChange(TtTransport *http, const TtChange &change);
 // What became of a task that TickTick no longer lists.
 enum TtFate { TtFateUnknown, TtFateCompleted, TtFateDeleted };
 // The API does not document how a deleted task reads, so the write test learns it:
-// `learned` is its result. `otherProjects` are lists that were not fetched (closed
-// ones); a task found there was moved, not deleted. *detail is for the log.
+// `learned` is its result. `fetchedProjects` are the lists the task is not in.
+// `otherProjects` are lists that were not fetched (closed ones); a task found
+// there was moved, not deleted. *detail is for the log.
 TtFate ttTaskFate(TtTransport *http, const QString &projectId, const QString &taskId,
-                  const QStringList &learned, const QStringList &otherProjects, QString *detail);
+                  const QStringList &learned, const QStringList &fetchedProjects,
+                  const QStringList &otherProjects, QString *detail);
 
 // Tries writing on throwaway tasks, which it deletes again. Returns what worked
 // without losing anything: "create", "complete", "edit", "tags", "cleardue", "checklist",

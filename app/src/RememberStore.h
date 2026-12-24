@@ -67,8 +67,14 @@ public:
     // Tasks of the given lists that TickTick no longer lists although their entry
     // is still open in Remember: "task id|project id". Tasks completed earlier
     // whose entry was deleted on the phone are added to *changes instead.
+    // If goneLists is given, tasks of lists that are not in knownProjects are
+    // returned too, and their list ids are added to it.
     QStringList missingTasks(const QSet<QString> &fetchedProjects, const QSet<QString> &seenTasks,
-                             PhoneChanges *changes);
+                             PhoneChanges *changes, const QSet<QString> &knownProjects = QSet<QString>(),
+                             QSet<QString> *goneLists = 0);
+    // Title and place of a task's entry, for the user.
+    QString describe(const QString &taskId) const;
+    QString titleOf(const QString &taskId) const;
     void completeEntry(const QString &taskId);
     // Deletes the entry of a task deleted in TickTick. An entry edited on the
     // phone meanwhile is kept, one with attachments is only marked completed.

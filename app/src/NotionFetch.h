@@ -13,7 +13,7 @@
 // A note edited on the phone.
 struct NotionEdit {
     QString id;
-    QString title, text;  // on the phone, the text without the line at its end
+    QString title, text;  // on the phone, the text without the line that names Notion
     QString hash;         // of the note as it is now
     QString baseHash;     // of the note as SyncBerry wrote it last
     QString baseEdited;   // last_edited_time of the page it was written from

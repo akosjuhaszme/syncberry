@@ -118,6 +118,7 @@ static bool sendEdit(Client *http, const NotionEdit &edit, NotionSent *sent)
     if (title == page.title && notionSameText(text, edit.text))
         return true;
     if (notionHash(page.title, notionNoteText(text)) != edit.baseHash
+            && notionOldHash(page.title, notionOldNoteText(text)) != edit.baseHash
             && (edit.baseEdited.isEmpty() || edit.baseEdited != page.edited))
         return false;
 

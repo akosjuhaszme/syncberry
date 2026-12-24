@@ -379,27 +379,41 @@ QString notionMarkdownToText(const QString &markdown)
     return text;
 }
 
-static const char *kFooter = "\xE2\x80\x94 Notion";
+static const char *kMark = "\xE2\x80\x94 Notion";
 
 QString notionNoteText(const QString &pageText)
 {
-    return pageText + "\n\n" + QString::fromUtf8(kFooter);
+    return QString::fromUtf8(kMark) + "\n\n" + pageText;
 }
 
 QString notionPageText(const QString &noteText)
 {
-    const QString footer = QString::fromUtf8(kFooter);
-    const int at = noteText.lastIndexOf(footer);
+    const QString mark = QString::fromUtf8(kMark);
+    const int at = noteText.startsWith(mark) ? 0 : noteText.lastIndexOf(mark);
     if (at < 0 || !noteText.mid(noteText.lastIndexOf('\n', at) + 1, at - noteText.lastIndexOf('\n', at) - 1).trimmed().isEmpty())
         return noteText;
-    const QString after = noteText.mid(at + footer.size());
+    const QString after = noteText.mid(at + mark.size());
     if (!after.isEmpty() && after.at(0).isLetterOrNumber())
         return noteText;
     return noteText.left(at) + "\n" + after;
 }
 
+static QString sha1(const QString &s)
+{
+    return QString::fromLatin1(QCryptographicHash::hash(s.toUtf8(), QCryptographicHash::Sha1).toHex());
+}
+
+QString notionOldHash(const QString &title, const QString &noteText)
+{
+    return sha1(title.simplified() + QChar(0x1f) + noteText.simplified());
+}
+
+QString notionOldNoteText(const QString &pageText)
+{
+    return pageText + "\n\n" + QString::fromUtf8(kMark);
+}
+
 QString notionHash(const QString &title, const QString &noteText)
 {
-    const QByteArray data = (title.simplified() + QChar(0x1f) + noteText.simplified()).toUtf8();
-    return QString::fromLatin1(QCryptographicHash::hash(data, QCryptographicHash::Sha1).toHex());
+    return sha1(title.simplified() + QChar(0x1f) + notionPageText(noteText).simplified());
 }
