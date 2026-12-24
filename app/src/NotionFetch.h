@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: MIT
+#ifndef NOTIONFETCH_H
+#define NOTIONFETCH_H
+
+#include "NotionParse.h"
+
+#include <QByteArray>
+#include <QList>
+#include <QMap>
+#include <QSet>
+#include <QStringList>
+
+struct NotionJob {
+    QByteArray token;
+    QByteArray caFile;
+    QMap<QString, QString> known; // page id -> last_edited_time of the version on the phone
+    QSet<QString> skip;           // deleted on the phone
+    QSet<QString> unshared;       // known pages not to be asked for one by one again
+    int budgetMs;                 // starts no further request after this time
+    NotionJob() : budgetMs(0) {}
+};
+
+struct NotionResult {
+    QList<NotionPage> changed;  // new or edited, with their text
+    QSet<QString> seen;         // every page shared with the connection
+    QStringList trashed;        // known pages that are in Notion's trash
+    QStringList unshared;       // known pages the connection cannot see any more
+    int waiting;                // changed pages left for the next sync
+    int failed;                 // pages that could not be read
+    QString error;              // the list of pages could not be read
+    QString tlsInfo;
+    NotionResult() : waiting(0), failed(0) {}
+};
+
+// Reads the pages shared with a Notion connection. Never writes to Notion.
+// Blocking, for a worker thread; no other TlsHttp request may run meanwhile.
+NotionResult notionFetch(const NotionJob &job);
+
+#endif

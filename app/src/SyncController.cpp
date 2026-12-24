@@ -21,6 +21,10 @@ static const char *kCaFile = "app/native/assets/cacert.pem";
 static const int kLogLines = 200;
 static const unsigned kRetryDelay = 2; // seconds
 
+// The background program has 90 seconds for everything.
+static const int kNotionBudget = 5 * 60 * 1000;
+static const int kNotionBackgroundBudget = 35 * 1000;
+
 static const int kMaxUnapproved = 5;
 static const int kMaxDeletes = 3;
 // Raised when the write test covers more, so that write-back has to pass it again.
@@ -140,6 +144,8 @@ SyncController::SyncController(Mode mode, QObject *parent)
       m_tlsLogged(false),
       m_service(new NotebookService(this)),
       m_store(m_service),
+      m_notion(m_service),
+      m_tickTickOk(true),
       m_busy(false),
       m_written(0),
       m_errors(0),
@@ -159,12 +165,14 @@ SyncController::SyncController(Mode mode, QObject *parent)
         return;
     m_pending = m_settings.value("pending").toInt();
     append("SyncBerry " SYNCBERRY_VERSION);
-    append(hasToken() ? "Token is set."
+    append(hasToken() ? "TickTick token is set."
                       : "Enter your TickTick API token (TickTick web: Settings > Account > API Token).");
 
     connect(&m_autoTimer, SIGNAL(timeout()), this, SLOT(onAutoSync()));
     m_autoTimer.start(5 * 60 * 1000);
-    if (hasToken())
+    if (hasNotion())
+        append("Notion token is set.");
+    if (hasToken() || hasNotion())
         QTimer::singleShot(3000, this, SLOT(syncNow()));
 }
 
@@ -192,7 +200,7 @@ void SyncController::onAutoSync()
         return;
     m_settings.sync(); // the background program may have synced since
     const int age = m_settings.value("lastRun").toDateTime().secsTo(QDateTime::currentDateTime());
-    if (!hasToken() || !isDue() || (age >= 0 && age < interval(m_settings) * 60))
+    if (!(hasToken() || hasNotion()) || !isDue() || (age >= 0 && age < interval(m_settings) * 60))
         return;
     append(QString::fromUtf8("Automatic sync starting."));
     syncNow();
@@ -204,11 +212,12 @@ void SyncController::syncInBackground()
     // First of all, so that a crash later on cannot look like a missing start.
     m_settings.setValue("lastWake", QDateTime::currentDateTime().toString("yyyy.MM.dd hh:mm"));
     m_settings.sync();
-    if (!hasToken())
+    const bool connected = hasToken() || hasNotion();
+    if (!connected)
         append(QString::fromUtf8("Background program started, but there is no token."));
     else if (!isDue() && m_settings.value("timerStep", interval(m_settings)).toInt() >= interval(m_settings))
         append(QString::fromUtf8("Background program started and skipped the sync, there was one recently."));
-    if (hasToken() && isDue()) {
+    if (connected && isDue()) {
         append(QString::fromUtf8("Background program started."));
         const QString interrupted = m_settings.value("backgroundStarted").toString();
         if (!interrupted.isEmpty())
@@ -280,7 +289,7 @@ void SyncController::setToken(const QString &token)
         return;
     m_settings.setValue("token", t);
     m_settings.sync();
-    append("Token saved.");
+    append("TickTick token saved.");
     emit tokenChanged();
 }
 
@@ -289,7 +298,31 @@ void SyncController::clearToken()
     m_settings.remove("token");
     disableWriteBack();
     m_settings.remove("writeTest"); // another account has to pass the write test again
-    append("Token removed.");
+    append("TickTick token removed.");
+    emit tokenChanged();
+}
+
+bool SyncController::hasNotion() const
+{
+    return !m_settings.value("notionToken").toString().isEmpty();
+}
+
+void SyncController::setNotionToken(const QString &token)
+{
+    const QString t = token.trimmed();
+    if (t.isEmpty())
+        return;
+    m_settings.setValue("notionToken", t);
+    m_settings.sync();
+    append("Notion token saved.");
+    emit tokenChanged();
+}
+
+void SyncController::clearNotionToken()
+{
+    m_settings.remove("notionToken");
+    m_settings.sync();
+    append("Notion token removed. The notes stay on the phone.");
     emit tokenChanged();
 }
 
@@ -384,7 +417,7 @@ void SyncController::restoreDeleted()
 {
     if (m_busy)
         return;
-    append(QString::fromUtf8("The next sync brings back %1 deleted entries.").arg(m_store.restoreDeleted()));
+    append(QString::fromUtf8("The next sync brings back %1 deleted entries.").arg(m_store.restoreDeleted() + m_notion.restoreDeleted()));
 }
 
 void SyncController::append(const QString &line)
@@ -472,8 +505,8 @@ void SyncController::syncNow()
 {
     if (m_busy)
         return;
-    if (!hasToken()) {
-        append("Enter the token first.");
+    if (!hasToken() && !hasNotion()) {
+        append("Enter a token first.");
         return;
     }
     if (!m_store.isReachable()) {
@@ -501,6 +534,7 @@ void SyncController::syncNow()
     m_changes = PhoneChanges();
     QString unlinked;
     m_store.unlinkReused(&unlinked);
+    m_notion.checkPhone(&unlinked);
     if (!unlinked.isEmpty())
         append(unlinked.trimmed());
     m_folders.clear();
@@ -516,6 +550,10 @@ void SyncController::syncNow()
     }
 
     m_tlsLogged = false;
+    if (!hasToken()) {
+        finish(true);
+        return;
+    }
     routine("Loading lists...");
     get("/project", SLOT(onProjectsReply()));
 }
@@ -808,6 +846,54 @@ void SyncController::onChangesSent()
 }
 
 void SyncController::finish(bool ok)
+{
+    m_tickTickOk = ok;
+    if (!hasNotion()) {
+        done(ok);
+        return;
+    }
+    routine("Loading Notion pages...");
+    NotionJob job;
+    job.token = m_settings.value("notionToken").toString().toLatin1();
+    job.caFile = caFile();
+    job.budgetMs = m_mode == Background ? kNotionBackgroundBudget : kNotionBudget;
+    m_notion.fillJob(&job);
+    QFutureWatcher<NotionResult> *w = new QFutureWatcher<NotionResult>(this);
+    connect(w, SIGNAL(finished()), this, SLOT(onNotionFetched()));
+    w->setFuture(QtConcurrent::run(notionFetch, job));
+}
+
+void SyncController::onNotionFetched()
+{
+    QFutureWatcher<NotionResult> *w = static_cast<QFutureWatcher<NotionResult> *>(sender());
+    w->deleteLater();
+    const NotionResult r = w->result();
+    if (!r.tlsInfo.isEmpty())
+        routine("Connection to Notion: " + r.tlsInfo);
+    QString log;
+    const int failed = m_notion.apply(r, &log);
+    if (!log.isEmpty())
+        append(log.trimmed());
+    if (r.error.isEmpty() && r.seen.isEmpty())
+        append("No Notion page is shared with the connection yet. In Notion open a page, then "
+               "\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2 > Connections > Add connection.");
+    const QString line = QString("Notion: %1 pages, %2 new or changed.").arg(r.seen.size()).arg(r.changed.size());
+    if (r.changed.isEmpty())
+        routine(line);
+    else
+        append(line);
+    if (r.waiting)
+        append(QString("%1 more Notion pages come with the next sync.").arg(r.waiting));
+    if (r.failed)
+        append(QString("%1 Notion pages could not be read.").arg(r.failed));
+    if (!r.error.isEmpty())
+        append("Notion: " + r.error);
+    m_written += r.seen.size();
+    m_errors += failed + !r.error.isEmpty();
+    done(m_tickTickOk && !failed && r.error.isEmpty());
+}
+
+void SyncController::done(bool ok)
 {
     tlsHttpClose();
     m_approved = 0;

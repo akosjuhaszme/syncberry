@@ -34,7 +34,7 @@ Page {
                 horizontalAlignment: HorizontalAlignment.Center
             }
             Label {
-                text: qsTr("Syncs TickTick with the Remember app of BlackBerry 10. Not affiliated with TickTick or BlackBerry. Free software under the MIT licence.")
+                text: qsTr("Syncs TickTick and Notion with the Remember app of BlackBerry 10. Not affiliated with TickTick, Notion or BlackBerry. Free software under the MIT licence.")
                 multiline: true
                 horizontalAlignment: HorizontalAlignment.Center
                 textStyle.textAlign: TextAlign.Center
