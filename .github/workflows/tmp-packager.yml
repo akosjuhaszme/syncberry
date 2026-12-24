@@ -7,9 +7,15 @@ jobs:
     steps:
       - run: |
           set +e
-          p=$(command -v blackberry-nativepackager); echo "@@ $p"; file $(readlink -f $p); head -c 3000 $(readlink -f $p)
-          echo "@@help"; blackberry-nativepackager -help-advanced 2>&1 | head -150
-          echo "@@env"; env | grep -iE "qnx|bb"; ls /opt/bbndk /opt/bbndk/host/linux/x86/usr/lib | head -60
-          echo "@@jar"; mkdir /tmp/j; cd /tmp/j; for j in /opt/bbndk/host/linux/x86/usr/lib/Bar*.jar /opt/bbndk/host/linux/x86/usr/lib/*ackager*.jar; do echo $j; python3 -c "import sys,zipfile; zipfile.ZipFile('$j').extractall('/tmp/j')"; done
-          grep -rl "Tablet OS" . ; grep -rl "BlackBerry 10" .; which javap
-          for c in $(grep -rl "Tablet OS" . | grep class$ | head -5); do echo "## $c"; strings -n 5 $c | grep -iE "tablet|blackberry|platform|10\." ; done
+          J=/opt/bbndk/host/linux/x86/usr/lib
+          mkdir /tmp/j; cd /tmp/j; for j in $J/Bar*.jar; do python3 -c "import zipfile; zipfile.ZipFile('$j').extractall('/tmp/j')"; done
+          echo "@@ go"; for w in invoke-target entryPointType entry-point-id Invoke-Target platformVersion headless; do echo "-- $w"; grep -rl -- "$w" . | head; done
+          for c in com/qnx/bbt/bar/BARManifest.class; do python3 - $c <<'P'
+          import re,sys
+          d=open(sys.argv[1],'rb').read()
+          for m in re.findall(rb'[ -~]{5,}',d): print(m.decode())
+          P
+          done | grep -E "[-/ ]" | head -150
+          echo "@@help"; blackberry-nativepackager -help 2>&1 | grep -v WARN | head -60
+          find / -name "blackberry-nativepackager*" -o -name "*ackager*.jar" -not -path "/proc/*" 2>/dev/null
+          find / -name "*.xsd" -not -path "/proc/*" 2>/dev/null | head; find . -name "*.xsd"
