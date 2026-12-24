@@ -6,6 +6,13 @@ Native BlackBerry 10 (Cascades) app that syncs [TickTick](https://ticktick.com/)
 
 Status: **alpha**, developed and tested on a BlackBerry Passport (OS 10.3.3). The app's interface is in Hungarian only for now.
 
+<p>
+  <img src="docs/screenshots/remember-lists.png" width="360" alt="TickTick lists as folders in Remember">
+  <img src="docs/screenshots/remember-tasks.png" width="360" alt="TickTick tasks in Remember, with one task greyed out">
+</p>
+
+TickTick lists and tasks in the phone's own Remember app.
+
 ## What it does
 
 Confirmed on the phone:
