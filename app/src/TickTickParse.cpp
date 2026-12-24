@@ -248,9 +248,11 @@ QString ttHtmlToText(const QString &html)
             const bool closing = inside.startsWith('/');
             const QString tag = inside.mid(closing ? 1 : 0).section(QRegExp("[\\s/]"), 0, 0);
             if (!closing && !inside.endsWith('/') && (tag == "head" || tag == "style" || tag == "script" || tag == "title")) {
+                // An unclosed head must not swallow the text: go on right after the tag.
                 const int close = html.indexOf("</" + tag, i, Qt::CaseInsensitive);
                 end = close < 0 ? -1 : html.indexOf('>', close);
-                i = end < 0 ? html.size() : end + 1;
+                if (end >= 0)
+                    i = end + 1;
             } else if (tag == "br") {
                 out += '\n';
             } else if (isBlockTag(tag)) {
@@ -281,4 +283,24 @@ QString ttHtmlToText(const QString &html)
     // Spaces before a line break come from the source layout.
     out.replace(QRegExp("[ \\t]+\\n"), "\n");
     return out.trimmed();
+}
+
+QString ttHtmlSkeleton(const QString &html)
+{
+    QString s = html, out;
+    QRegExp style("<style.*</style>", Qt::CaseInsensitive);
+    style.setMinimal(true);
+    s.remove(style);
+    bool inTag = false;
+    for (int i = 0; i < s.size(); ++i) {
+        const QChar ch = s.at(i);
+        if (ch == '<')
+            inTag = true;
+        out += !inTag && ch.isLetterOrNumber() ? QChar('x') : ch;
+        if (ch == '>')
+            inTag = false;
+    }
+    // Attribute values can hold text too.
+    out.replace(QRegExp("(value|title|alt|href|src|content)\\s*=\\s*(\"[^\"]*\"|'[^']*')", Qt::CaseInsensitive), "\\1=x");
+    return out.simplified();
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "RememberStore.h"
 
+#include <QRegExp>
 #include <bb/pim/notebook/Notebook>
 #include <bb/pim/notebook/NotebookEntry>
 #include <bb/pim/notebook/NotebookEntryConstraint>
@@ -83,7 +84,32 @@ static QString entryText(const TtTask &task, const TtProject &project, bool isNo
 static QString entryPlainText(const NotebookEntry &entry)
 {
     const NotebookEntryDescription d = entry.description();
-    return d.type() == NotebookEntryDescription::HTML ? ttHtmlToText(d.text()) : d.plainText();
+    if (d.type() != NotebookEntryDescription::HTML)
+        return d.plainText();
+    const QString text = ttHtmlToText(d.text());
+    if (!text.isEmpty())
+        return text;
+    // Fall back to the API's own conversion, unless that is only the style sheet.
+    const QString plain = d.plainText();
+    const QString word = plain.simplified().section(' ', 0, 0);
+    QString markup = d.text();
+    QRegExp style("<style.*</style>", Qt::CaseInsensitive);
+    style.setMinimal(true);
+    markup.remove(style);
+    return !word.isEmpty() && markup.contains(word) ? plain : QString();
+}
+
+// How the text of an entry about to be sent was read, without the text itself.
+static QString textInfo(const NotebookEntry &entry)
+{
+    const NotebookEntryDescription d = entry.description();
+    const bool html = d.type() == NotebookEntryDescription::HTML;
+    const int read = entryPlainText(entry).size();
+    QString s = QString::fromUtf8("Szöveg a telefonon: %1 karakter (%2: %3, sima: %4): %5\n")
+                    .arg(read).arg(html ? "HTML" : "nem HTML").arg(d.text().size()).arg(d.plainText().size()).arg(entry.title());
+    if (html && !read)
+        s += QString::fromUtf8("Szerkezet: ") + ttHtmlSkeleton(d.text()).left(400) + "\n";
+    return s;
 }
 
 static bool sameText(const NotebookEntry &entry, const QString &title, const QString &text)
@@ -368,6 +394,7 @@ bool RememberStore::upsert(const TtTask &task, const TtProject &project,
         if (known.value("tt").toString() == fingerprint) {
             TtChange c;
             if (edited) {
+                *log += textInfo(entry);
                 const QStringList refused = collectEdit(phone, last, task, isNote, &c);
                 if (!refused.isEmpty()) {
                     ++changes->kept;
@@ -548,7 +575,7 @@ int RememberStore::completeMissing(const QSet<QString> &fetchedProjects, const Q
     return count;
 }
 
-void RememberStore::collectNew(const QString &projectId, const NotebookId &folder, PhoneChanges *changes) const
+void RememberStore::collectNew(const QString &projectId, const NotebookId &folder, PhoneChanges *changes, QString *log) const
 {
     const QSet<QString> mapped = mappedEntryIds();
     QSettings s;
@@ -584,6 +611,7 @@ void RememberStore::collectNew(const QString &projectId, const NotebookId &folde
         c.phoneText = phone.text;
         c.phoneDue = phone.due;
         changes->toSend << c;
+        *log += textInfo(e);
     }
 }
 

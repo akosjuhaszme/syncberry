@@ -55,5 +55,8 @@ void ttSplitTags(const QString &text, QString *body, QStringList *tags);
 // Text of an HTML entry with its line breaks. Remember turns an entry into HTML
 // when it is created or edited there; checkboxes become the marks used above.
 QString ttHtmlToText(const QString &html);
+// The structure of an HTML entry for the log: style sheets dropped, every letter
+// and digit of the text replaced by 'x'.
+QString ttHtmlSkeleton(const QString &html);
 
 #endif
