@@ -170,8 +170,10 @@ bool SyncController::isDue() const
     const int minutes = interval(m_settings);
     if (minutes <= 0)
         return false;
+    // The timer may start the background program more often than wanted.
+    const int step = m_settings.value("timerStep", minutes).toInt();
     const int age = m_settings.value("lastRun").toDateTime().secsTo(QDateTime::currentDateTime());
-    return !m_settings.contains("lastRun") || age < 0 || age >= minutes * 60 / 2;
+    return !m_settings.contains("lastRun") || age < 0 || age >= (step < minutes ? minutes - 3 : minutes / 2) * 60;
 }
 
 void SyncController::onAutoSync()
@@ -194,7 +196,7 @@ void SyncController::syncInBackground()
     m_settings.sync();
     if (!hasToken())
         append(QString::fromUtf8("A háttérprogram elindult, de nincs token."));
-    else if (!isDue())
+    else if (!isDue() && m_settings.value("timerStep", interval(m_settings)).toInt() >= interval(m_settings))
         append(QString::fromUtf8("A háttérprogram elindult, de nemrég volt szinkron, ezért kihagyta."));
     if (hasToken() && isDue()) {
         append(QString::fromUtf8("A háttérprogram elindult."));

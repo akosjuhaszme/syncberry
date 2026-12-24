@@ -3,6 +3,7 @@
 #include "SyncController.h"
 
 #include <QTextCodec>
+#include <QTimer>
 #include <bb/cascades/AbstractPane>
 #include <bb/cascades/Application>
 #include <bb/cascades/QmlDocument>
@@ -20,7 +21,8 @@ Q_DECL_EXPORT int main(int argc, char **argv)
     SyncController sync(SyncController::Foreground);
     BackgroundTimer background;
     QObject::connect(&background, SIGNAL(message(QString)), &sync, SLOT(note(QString)));
-    background.ensure();
+    QTimer::singleShot(3000, &background, SLOT(ensure()));
+    QObject::connect(&app, SIGNAL(fullscreen()), &background, SLOT(ensure()));
     QObject::connect(&app, SIGNAL(fullscreen()), &sync, SLOT(refresh()));
     QmlDocument *qml = QmlDocument::create("asset:///main.qml").parent(&app);
     qml->setContextProperty("sync", &sync);

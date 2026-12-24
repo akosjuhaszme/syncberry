@@ -4,21 +4,25 @@
 #include "Version.h"
 
 #include <QDateTime>
+#include <QTimer>
+#include <bb/system/InvokeDateTime>
 #include <bb/system/InvokeManager>
 #include <bb/system/InvokeRecurrenceRule>
 #include <bb/system/InvokeRecurrenceRuleFrequency>
 #include <bb/system/InvokeReply>
 #include <bb/system/InvokeReplyError>
 #include <bb/system/InvokeRequest>
+#include <bb/system/InvokeTargetReply>
 #include <bb/system/InvokeTimerRequest>
 
 using namespace bb::system;
 
 static const char *kTimerId = "com.github.akosjuhaszme.syncberry.timer";
 static const char *kTarget = "com.github.akosjuhaszme.syncberry.headless"; // see bar-descriptor.xml
+static const int kShortest = 6; // minutes, the least the system accepts
 
 BackgroundTimer::BackgroundTimer(QObject *parent)
-    : QObject(parent), m_invoke(new InvokeManager(this)), m_running(false), m_again(false)
+    : QObject(parent), m_invoke(new InvokeManager(this)), m_running(false), m_attempt(0), m_again(false)
 {
 }
 
@@ -56,7 +60,7 @@ void BackgroundTimer::tryNow()
     request.setTarget(QString::fromLatin1(kTarget));
     request.setAction("bb.action.system.TIMER_FIRED");
     request.setMimeType("application/vnd.blackberry.system.event.TIMER_FIRED");
-    InvokeReply *reply = m_invoke->invoke(request);
+    InvokeTargetReply *reply = m_invoke->invoke(request);
     if (reply)
         connect(reply, SIGNAL(finished()), this, SLOT(onTried()));
     else
@@ -65,7 +69,7 @@ void BackgroundTimer::tryNow()
 
 void BackgroundTimer::onTried()
 {
-    InvokeReply *reply = static_cast<InvokeReply *>(sender());
+    InvokeTargetReply *reply = static_cast<InvokeTargetReply *>(sender());
     reply->deleteLater();
     if (reply->error() == InvokeReplyError::None)
         emit message(QString::fromUtf8("A rendszer elfogadta a háttérprogram indítását."));
@@ -81,6 +85,8 @@ void BackgroundTimer::apply()
     }
     m_running = true;
     m_again = false;
+    m_attempt = 0;
+    m_refused.clear();
     // Fails harmlessly if there is no such timer yet.
     InvokeReply *reply = m_invoke->deregisterTimer(QString::fromLatin1(kTimerId));
     if (reply)
@@ -91,10 +97,15 @@ void BackgroundTimer::apply()
 
 void BackgroundTimer::onDeregistered()
 {
-    sender()->deleteLater();
-    registerTimer();
+    InvokeReply *reply = static_cast<InvokeReply *>(sender());
+    reply->deleteLater();
+    m_refused = reply->error() == InvokeReplyError::None ? "volt" : "nem volt";
+    // A timer with the same id is refused, so let the old one go first.
+    QTimer::singleShot(1000, this, SLOT(registerTimer()));
 }
 
+// Tries the wanted interval first, then every 6 minutes, which other BB10 apps
+// use: SyncController::isDue() then skips the starts that come too early.
 void BackgroundTimer::registerTimer()
 {
     if (minutes() <= 0) {
@@ -104,8 +115,11 @@ void BackgroundTimer::registerTimer()
             apply();
         return;
     }
+    // Counted from midnight, so that registering again does not start the waiting time over.
     InvokeRecurrenceRule rule(InvokeRecurrenceRuleFrequency::Minutely);
-    rule.setInterval(minutes());
+    if (m_attempt < 2)
+        rule.setStartTime(InvokeDateTime(QDate::currentDate(), QTime(0, 0)));
+    rule.setInterval(m_attempt == 0 ? minutes() : kShortest);
     InvokeReply *reply = m_invoke->registerTimer(
         InvokeTimerRequest(QString::fromLatin1(kTimerId), rule, QString::fromLatin1(kTarget)));
     if (reply) {
@@ -120,16 +134,27 @@ void BackgroundTimer::onRegistered()
 {
     InvokeReply *reply = static_cast<InvokeReply *>(sender());
     reply->deleteLater();
+    if (reply->error() != InvokeReplyError::None) {
+        m_refused += QString(", %1/%2").arg(int(reply->error())).arg(reply->errorCode());
+        if (++m_attempt < 3 && !m_again) {
+            QTimer::singleShot(1000, this, SLOT(registerTimer()));
+            return;
+        }
+    }
     m_running = false;
     if (m_again) {
         apply();
         return;
     }
-    if (reply->error() == InvokeReplyError::None) {
-        m_settings.setValue("timerRegistered", QDateTime::currentDateTime());
-        m_settings.setValue("timerVersion", SYNCBERRY_VERSION);
-        m_settings.sync();
-        emit message(QString::fromUtf8("Háttérszinkron beállítva: %1 percenként, bezárt app mellett is.").arg(minutes()));
-    } else
-        emit message(QString::fromUtf8("A rendszer nem fogadta el a háttérszinkron időzítőjét (hiba %1).").arg(int(reply->error())));
+    if (reply->error() != InvokeReplyError::None) {
+        emit message(QString::fromUtf8("A rendszer nem fogadta el a háttérszinkron időzítőjét (régi időzítő: %1).").arg(m_refused));
+        return;
+    }
+    const int step = m_attempt == 0 ? minutes() : kShortest;
+    m_settings.setValue("timerStep", step);
+    m_settings.setValue("timerRegistered", QDateTime::currentDateTime());
+    m_settings.setValue("timerVersion", SYNCBERRY_VERSION);
+    m_settings.sync();
+    emit message(QString::fromUtf8("Háttérszinkron beállítva: %1 percenként, bezárt app mellett is (%2. próba, régi időzítő: %3).")
+                     .arg(minutes()).arg(m_attempt + 1).arg(m_refused));
 }
