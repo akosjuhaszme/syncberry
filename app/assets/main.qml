@@ -65,6 +65,13 @@ Page {
                 enabled: sync.hasToken && !sync.busy
                 onClicked: { if (sync.writeBack) sync.disableWriteBack(); else sync.enableWriteBack(); }
             }
+            Label {
+                text: background.minutes > 0 ? "Háttérszinkron: " + background.minutes + " percenként" : "Háttérszinkron: kikapcsolva"
+            }
+            Button {
+                text: "Gyakoriság váltása (15 / 30 / 60 perc / ki)"
+                onClicked: background.next()
+            }
             Button {
                 visible: sync.pending > 0
                 text: "Változások elküldése: " + sync.pending
@@ -74,6 +81,11 @@ Page {
             Label {
                 text: sync.busy ? "Szinkronizálás folyamatban..."
                                 : (sync.lastSync ? "Utolsó szinkron: " + sync.lastSync : "Még nem volt szinkron.")
+            }
+            Label {
+                text: sync.lastBackground ? "Utolsó háttérszinkron: " + sync.lastBackground
+                                          : "Háttérszinkron még nem futott."
+                multiline: true
             }
             ActivityIndicator { running: sync.busy; visible: sync.busy }
             Label {

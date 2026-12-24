@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: MIT
 #include "SyncController.h"
+#include "SyncLock.h"
+#include "Version.h"
 
+#include <QCoreApplication>
 #include <QDateTime>
+#include <QDir>
 #include <QFile>
 #include <QUrl>
 #include <QtCore/QtConcurrentRun>
@@ -13,11 +17,25 @@ using namespace bb::pim::notebook;
 static const char *kApiHost = "api.ticktick.com";
 static const char *kApiBase = "/open/v1";
 static const char *kCaFile = "app/native/assets/cacert.pem";
+static const int kLogLines = 200;
 
 static const int kMaxUnapproved = 5;
 static const int kMaxDeletes = 3;
 // Raised when the write test covers more, so that write-back has to pass it again.
 static const int kWriteTest = 4;
+
+static QByteArray dataFile(const char *name)
+{
+    return QFile::encodeName(QDir::homePath() + "/" + QLatin1String(name));
+}
+
+// The background program may be started in another working directory.
+static QByteArray caFile()
+{
+    if (QFile::exists(QString::fromLatin1(kCaFile)))
+        return kCaFile;
+    return QFile::encodeName(QCoreApplication::applicationDirPath() + "/assets/cacert.pem");
+}
 
 // Runs on a worker thread. BB10's own TLS stack (Qt 4 + system OpenSSL) fails the
 // handshake with api.ticktick.com, so the bundled Mbed TLS is used instead.
@@ -26,9 +44,9 @@ static TlsHttpResult runRequest(const char *method, const QString &path, const Q
     std::vector<std::string> headers;
     headers.push_back("Authorization: Bearer " + std::string(token.constData(), token.size()));
     headers.push_back("Accept: application/json");
-    headers.push_back("User-Agent: SyncBerry/0.3.1 (BlackBerry 10)");
+    headers.push_back("User-Agent: SyncBerry/" SYNCBERRY_VERSION " (BlackBerry 10)");
     return tlsHttpRequest(method, kApiHost, std::string((QString::fromLatin1(kApiBase) + path).toUtf8().constData()),
-                          headers, std::string(json.constData(), json.size()), kCaFile, 30000);
+                          headers, std::string(json.constData(), json.size()), caFile().constData(), 30000);
 }
 
 static TlsHttpResult runGet(const QString &path, const QByteArray &token)
@@ -105,8 +123,9 @@ static SelfTestResult runSelfTest(const QByteArray &token)
     return r;
 }
 
-SyncController::SyncController(QObject *parent)
+SyncController::SyncController(Mode mode, QObject *parent)
     : QObject(parent),
+      m_mode(mode),
       m_tlsReady(tlsHttpGlobalInit()),
       m_tlsLogged(false),
       m_service(new NotebookService(this)),
@@ -116,30 +135,107 @@ SyncController::SyncController(QObject *parent)
       m_errors(0),
       m_heldDeletes(0),
       m_pending(0),
+      m_pendingBefore(0),
       m_approved(0)
 {
     m_store.setWritable(writable());
+    loadLog();
     if (!m_tlsReady)
         append(QString::fromUtf8("Hiba: a TLS könyvtár nem indult el."));
-    else if (!QFile::exists(QString::fromLatin1(kCaFile)))
+    else if (!QFile::exists(QFile::decodeName(caFile())))
         append(QString::fromUtf8("Hiba: hiányzik a tanúsítványfájl."));
 
-    append("SyncBerry 0.3.1");
-    append(hasToken() ? "Token beállítva. Nyomd meg a Szinkron gombot."
+    if (m_mode == Background)
+        return;
+    m_pending = m_settings.value("pending").toInt();
+    append("SyncBerry " SYNCBERRY_VERSION);
+    append(hasToken() ? "Token beállítva."
                       : "Add meg a TickTick API tokent (TickTick web: Beállítások > Fiók > API Token).");
 
     connect(&m_autoTimer, SIGNAL(timeout()), this, SLOT(onAutoSync()));
-    m_autoTimer.start(30 * 60 * 1000);
+    m_autoTimer.start(5 * 60 * 1000);
     if (hasToken())
-        QTimer::singleShot(3000, this, SLOT(onAutoSync()));
+        QTimer::singleShot(3000, this, SLOT(syncNow()));
+}
+
+int SyncController::interval(const QSettings &settings)
+{
+    return settings.value("interval", 30).toInt();
+}
+
+// The app and the background program share the interval, so that together they
+// do not sync more often than the user wants.
+bool SyncController::isDue() const
+{
+    const int minutes = interval(m_settings);
+    if (minutes <= 0)
+        return false;
+    const int age = m_settings.value("lastRun").toDateTime().secsTo(QDateTime::currentDateTime());
+    return !m_settings.contains("lastRun") || age < 0 || age >= minutes * 60 / 2;
 }
 
 void SyncController::onAutoSync()
 {
-    if (!hasToken() || m_busy)
+    if (m_busy)
+        return;
+    m_settings.sync(); // the background program may have synced since
+    const int age = m_settings.value("lastRun").toDateTime().secsTo(QDateTime::currentDateTime());
+    if (!hasToken() || !isDue() || (age >= 0 && age < interval(m_settings) * 60))
         return;
     append(QString::fromUtf8("Automatikus szinkron indul."));
     syncNow();
+}
+
+void SyncController::syncInBackground()
+{
+    m_settings.sync();
+    if (hasToken() && isDue()) {
+        const QString interrupted = m_settings.value("backgroundStarted").toString();
+        if (!interrupted.isEmpty())
+            append(QString::fromUtf8("Az előző háttérszinkron félbeszakadt (indult: %1).").arg(interrupted));
+        m_settings.setValue("backgroundStarted", QDateTime::currentDateTime().toString("hh:mm:ss"));
+        m_settings.sync();
+        syncNow();
+    }
+    if (!m_busy) {
+        m_settings.remove("backgroundStarted");
+        emit backgroundDone();
+    }
+}
+
+void SyncController::abandon()
+{
+    append(QString::fromUtf8("A háttérszinkron túl sokáig tartott, leállítottam."));
+    m_settings.setValue("lastRun", QDateTime::currentDateTime());
+    m_settings.remove("backgroundStarted");
+    m_settings.sync();
+    unlock();
+}
+
+bool SyncController::lock()
+{
+    return syncLockAcquire(dataFile("sync.lock").constData());
+}
+
+void SyncController::unlock()
+{
+    syncLockRelease(dataFile("sync.lock").constData());
+}
+
+void SyncController::refresh()
+{
+    m_settings.sync();
+    loadLog();
+    if (!m_busy)
+        m_pending = m_settings.value("pending").toInt();
+    emit logChanged();
+    emit busyChanged();
+    emit writeBackChanged();
+}
+
+QString SyncController::lastBackground() const
+{
+    return m_settings.value("lastBackground").toString();
 }
 
 bool SyncController::hasToken() const
@@ -166,7 +262,8 @@ void SyncController::setToken(const QString &token)
 void SyncController::clearToken()
 {
     m_settings.remove("token");
-    disableWriteBack(); // another account has to pass the write test again
+    disableWriteBack();
+    m_settings.remove("writeTest"); // another account has to pass the write test again
     append("Token törölve.");
     emit tokenChanged();
 }
@@ -178,8 +275,9 @@ bool SyncController::writeBack() const
 
 QStringList SyncController::writable() const
 {
-    return m_settings.value("writeTest").toInt() == kWriteTest ? m_settings.value("writable").toStringList()
-                                                                : QStringList();
+    if (m_settings.value("writeOff").toBool() || m_settings.value("writeTest").toInt() != kWriteTest)
+        return QStringList();
+    return m_settings.value("writable").toStringList();
 }
 
 void SyncController::setWritable(const QStringList &works)
@@ -194,6 +292,19 @@ void SyncController::enableWriteBack()
 {
     if (m_busy || !hasToken() || writeBack())
         return;
+    m_settings.remove("writeOff");
+    if (writeBack() && writable().contains("edit")) {
+        m_settings.sync();
+        m_store.setWritable(writable());
+        append(QString::fromUtf8("Visszaírás bekapcsolva."));
+        emit writeBackChanged();
+        return;
+    }
+    if (!lock()) { // a sync now would copy the throwaway tasks to the phone
+        m_settings.setValue("writeOff", true);
+        append(QString::fromUtf8("Épp fut egy szinkron a háttérben, próbáld újra egy perc múlva."));
+        return;
+    }
     m_busy = true;
     emit busyChanged();
     append(QString::fromUtf8("Írási próba eldobható TickTick-feladatokkal..."));
@@ -217,6 +328,9 @@ void SyncController::onSelfTestDone()
                    .arg(QString::fromUtf8(r.works.contains("create") ? " és az új feladat is" : " is")));
     else
         append(QString::fromUtf8("Visszaírás bekapcsolva, de csak a kipipálás megy át, a szerkesztés nem volt biztonságos."));
+    tlsHttpClose();
+    m_settings.sync();
+    unlock();
     m_busy = false;
     emit busyChanged();
 }
@@ -226,7 +340,11 @@ void SyncController::disableWriteBack()
     if (writeBack())
         append(QString::fromUtf8("Visszaírás kikapcsolva."));
     m_pending = 0;
-    setWritable(QStringList());
+    m_settings.setValue("pending", 0);
+    m_settings.setValue("writeOff", true); // keeps what the write test found
+    m_settings.sync();
+    m_store.setWritable(QStringList());
+    emit writeBackChanged();
 }
 
 void SyncController::sendPending()
@@ -253,11 +371,39 @@ void SyncController::tagProbe()
 
 void SyncController::append(const QString &line)
 {
-    const QString time = QDateTime::currentDateTime().toString("hh:mm:ss ");
+    const QString time = QDateTime::currentDateTime().toString("MM.dd hh:mm:ss ");
     const QStringList lines = line.split('\n');
-    for (int i = 0; i < lines.size(); ++i)
+    QByteArray added;
+    for (int i = 0; i < lines.size(); ++i) {
         m_log << time + lines.at(i);
+        added += m_log.last().toUtf8() + '\n';
+    }
+    QFile file(QFile::decodeName(dataFile("log.txt")));
+    if (file.open(QIODevice::WriteOnly | QIODevice::Append))
+        file.write(added);
     emit logChanged();
+}
+
+void SyncController::routine(const QString &line)
+{
+    if (m_mode == Foreground)
+        append(line);
+}
+
+// The log is a file because the background program writes it too.
+void SyncController::loadLog()
+{
+    QFile file(QFile::decodeName(dataFile("log.txt")));
+    if (!file.open(QIODevice::ReadOnly))
+        return;
+    QStringList lines = QString::fromUtf8(file.readAll()).split('\n', QString::SkipEmptyParts);
+    file.close();
+    const bool tooLong = lines.size() > 5 * kLogLines;
+    while (lines.size() > kLogLines)
+        lines.removeFirst();
+    m_log = lines;
+    if (tooLong && file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        file.write((lines.join("\n") + "\n").toUtf8());
 }
 
 QString SyncController::log() const
@@ -290,7 +436,7 @@ bool SyncController::checkReply(QObject *watcher, QByteArray *body)
     const TlsHttpResult r = w->result();
     *body = QByteArray(r.body.data(), int(r.body.size()));
     if (!r.tlsInfo.empty() && !m_tlsLogged) {
-        append(QString::fromUtf8("Kapcsolat: ") + QString::fromUtf8(r.tlsInfo.c_str()));
+        routine(QString::fromUtf8("Kapcsolat: ") + QString::fromUtf8(r.tlsInfo.c_str()));
         m_tlsLogged = true;
     }
     if (!r.error.empty() || r.status != 200) {
@@ -316,8 +462,17 @@ void SyncController::syncNow()
         append(QString::fromUtf8("A Remember most nem elérhető, ezért nem szinkronizálok."));
         return;
     }
+    if (!lock()) {
+        routine(QString::fromUtf8("Épp fut egy szinkron a háttérben, próbáld újra egy perc múlva."));
+        m_approved = 0;
+        return;
+    }
     m_busy = true;
     emit busyChanged();
+    m_started.start();
+    m_settings.sync(); // the other program may have changed something
+    m_pendingBefore = m_settings.value("pending").toInt();
+    m_store.setWritable(writable());
     m_closedProjects.clear();
     m_heldDeletes = 0;
     m_queue.clear();
@@ -342,7 +497,7 @@ void SyncController::syncNow()
     }
 
     m_tlsLogged = false;
-    append("Listák lekérése...");
+    routine("Listák lekérése...");
     get("/project", SLOT(onProjectsReply()));
 }
 
@@ -374,9 +529,9 @@ void SyncController::onProjectsReply()
             continue;
         }
         m_queue << projects.at(i);
-        append(QString(" - %1 (%2)").arg(projects.at(i).name, projects.at(i).isNote ? "jegyzet" : "feladat"));
+        routine(QString(" - %1 (%2)").arg(projects.at(i).name, projects.at(i).isNote ? "jegyzet" : "feladat"));
     }
-    append(QString("%1 lista (+ Inbox).").arg(m_queue.size() - 1));
+    routine(QString("%1 lista (+ Inbox).").arg(m_queue.size() - 1));
     fetchNextProject();
 }
 
@@ -387,7 +542,7 @@ void SyncController::fetchNextProject()
         for (QMap<QString, int>::const_iterator it = m_kinds.constBegin(); it != m_kinds.constEnd(); ++it)
             kinds << QString("%1: %2").arg(it.key()).arg(it.value());
         if (!kinds.isEmpty())
-            append("TickTick típusok: " + kinds.join(", "));
+            routine("TickTick típusok: " + kinds.join(", "));
         if (m_changes.deleted)
             append(QString::fromUtf8("%1 törölt bejegyzést nem hozok vissza, a TickTickben megmarad.").arg(m_changes.deleted));
         checkMissing();
@@ -530,7 +685,10 @@ void SyncController::onProjectDataReply()
         line += QString(", áthelyezve: %1").arg(moved);
     if (cleaned)
         line += QString(", törölt régi példány: %1").arg(cleaned);
-    append(line);
+    if (moved || cleaned || ok < tasks.size())
+        append(line);
+    else
+        routine(line);
     fetchNextProject();
 }
 
@@ -549,6 +707,7 @@ void SyncController::sendChanges()
     const bool few = n <= kMaxUnapproved && !older && !asks && !tooManyDeletes(deletes.size(), m_store.mappedCount());
     const bool allowed = writeBack() && (few || n <= m_approved);
     m_pending = m_heldDeletes + (writeBack() && !allowed ? n : 0);
+    m_settings.setValue("pending", m_pending);
     emit writeBackChanged();
     if (!n || !allowed) {
         if (n && writeBack())
@@ -564,6 +723,7 @@ void SyncController::sendChanges()
     for (int i = 0; i < n; ++i)
         if (m_changes.toSend.at(i).isNew())
             m_store.aboutToCreate(m_changes.toSend.at(i));
+    m_settings.sync(); // must not get lost if the system stops us while sending
     append(QString::fromUtf8("%1 változás küldése a TickTickbe...").arg(n));
     QFutureWatcher<QList<TtWriteResult> > *w = new QFutureWatcher<QList<TtWriteResult> >(this);
     connect(w, SIGNAL(finished()), this, SLOT(onChangesSent()));
@@ -630,13 +790,30 @@ void SyncController::onChangesSent()
 
 void SyncController::finish(bool ok)
 {
+    tlsHttpClose();
     m_approved = 0;
+    const QDateTime now = QDateTime::currentDateTime();
+    const QString shown = now.toString("yyyy.MM.dd hh:mm");
+    m_settings.setValue("lastRun", now);
     if (ok) {
-        m_settings.setValue("lastSync", QDateTime::currentDateTime().toString("yyyy.MM.dd hh:mm"));
-        append(QString("Kész: %1 bejegyzés ellenőrizve.").arg(m_written));
+        m_settings.setValue("lastSync", shown);
+        if (m_mode == Background)
+            m_settings.setValue("lastBackground", shown);
+        append(QString::fromUtf8(m_mode == Background ? "Háttérszinkron kész: %1 bejegyzés ellenőrizve, %2 mp."
+                                                      : "Kész: %1 bejegyzés ellenőrizve, %2 mp.")
+                   .arg(m_written).arg(m_started.elapsed() / 1000));
     } else {
         append(QString("Befejezve hibákkal (%1).").arg(m_errors));
     }
+    if (m_mode == Background) {
+        m_settings.remove("backgroundStarted");
+        if (m_settings.value("pending").toInt() > m_pendingBefore)
+            emit approvalNeeded(m_settings.value("pending").toInt());
+    }
+    m_settings.sync();
+    unlock();
     m_busy = false;
     emit busyChanged();
+    if (m_mode == Background)
+        emit backgroundDone();
 }

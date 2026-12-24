@@ -19,7 +19,9 @@ struct TlsHttpResult {
 // Call once from the main thread before any request.
 bool tlsHttpGlobalInit();
 
-// One request at a time (Mbed TLS is built without threading support).
+// One request at a time (Mbed TLS is built without threading support); they may
+// come from different threads. The connection stays open for the next request to
+// the same host until tlsHttpClose().
 // headers: full lines without CRLF, e.g. "Authorization: Bearer x".
 // host: "example.com" or "example.com:8443".
 // A non-empty body is sent as application/json.
@@ -29,5 +31,6 @@ TlsHttpResult tlsHttpRequest(const std::string &method, const std::string &host,
 TlsHttpResult tlsHttpGet(const std::string &host, const std::string &path,
                          const std::vector<std::string> &headers,
                          const std::string &caFile, int timeoutMs);
+void tlsHttpClose();
 
 #endif

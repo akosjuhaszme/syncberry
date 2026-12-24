@@ -52,7 +52,8 @@ bool iequalsPrefix(const std::string &line, const char *prefix)
 
 // Status and body framing from the header; false until it has arrived completely.
 // bodyLen < 0 means that the header does not tell the length.
-bool headerInfo(const std::string &raw, size_t *hdrEnd, long long *bodyLen, bool *chunked)
+// *keep (may be 0) tells whether the server lets the connection be used again.
+bool headerInfo(const std::string &raw, size_t *hdrEnd, long long *bodyLen, bool *chunked, bool *keep = 0)
 {
     const size_t end = raw.find("\r\n\r\n");
     if (end == std::string::npos)
@@ -60,6 +61,7 @@ bool headerInfo(const std::string &raw, size_t *hdrEnd, long long *bodyLen, bool
     *hdrEnd = end + 4;
     *bodyLen = -1;
     *chunked = false;
+    bool open = raw.compare(0, 8, "HTTP/1.1") == 0;
     size_t pos = raw.find("\r\n");
     while (pos < end) {
         const size_t next = raw.find("\r\n", pos + 2);
@@ -68,11 +70,15 @@ bool headerInfo(const std::string &raw, size_t *hdrEnd, long long *bodyLen, bool
             *bodyLen = atoll(line.c_str() + 15);
         else if (iequalsPrefix(line, "transfer-encoding:") && line.find("chunked") != std::string::npos)
             *chunked = true;
+        else if (iequalsPrefix(line, "connection:") && (line.find("close") != std::string::npos || line.find("Close") != std::string::npos))
+            open = false;
         pos = next;
     }
     const size_t sp = raw.find(' ');
     if (sp < end && atoi(raw.c_str() + sp + 1) == 204)
         *bodyLen = 0;
+    if (keep)
+        *keep = open && (*chunked || *bodyLen >= 0);
     return true;
 }
 
@@ -139,6 +145,132 @@ bool parseResponse(const std::string &raw, TlsHttpResult *r)
     return true;
 }
 
+struct Connection {
+    std::string host; // as given by the caller, with the port
+    mbedtls_net_context net;
+    mbedtls_ssl_context ssl;
+    mbedtls_ssl_config conf;
+    mbedtls_x509_crt ca;
+    mbedtls_entropy_context entropy;
+    mbedtls_ctr_drbg_context drbg;
+
+    Connection()
+    {
+        mbedtls_net_init(&net);
+        mbedtls_ssl_init(&ssl);
+        mbedtls_ssl_config_init(&conf);
+        mbedtls_x509_crt_init(&ca);
+        mbedtls_entropy_init(&entropy);
+        mbedtls_ctr_drbg_init(&drbg);
+    }
+    ~Connection()
+    {
+        mbedtls_net_free(&net);
+        mbedtls_ssl_free(&ssl);
+        mbedtls_ssl_config_free(&conf);
+        mbedtls_x509_crt_free(&ca);
+        mbedtls_ctr_drbg_free(&drbg);
+        mbedtls_entropy_free(&entropy);
+    }
+    std::string open(const std::string &hostPort, const std::string &caFile, int timeoutMs);
+    // False if the server has closed the connection or sent something unasked.
+    bool isIdle()
+    {
+        return mbedtls_ssl_get_bytes_avail(&ssl) == 0 && mbedtls_net_poll(&net, MBEDTLS_NET_POLL_READ, 0) == 0;
+    }
+
+private:
+    Connection(const Connection &);
+    Connection &operator=(const Connection &);
+};
+
+// A pointer, because the BB10 linker cannot handle static objects with destructors.
+Connection *g_open = 0;
+
+// Returns the error, empty on success.
+std::string Connection::open(const std::string &hostPort, const std::string &caFile, int timeoutMs)
+{
+    host = hostPort;
+    std::string name = host, port = "443";
+    const size_t colon = host.find(':');
+    if (colon != std::string::npos) {
+        name = host.substr(0, colon);
+        port = host.substr(colon + 1);
+    }
+    const char *pers = "syncberry";
+    int ret = mbedtls_ctr_drbg_seed(&drbg, mbedtls_entropy_func, &entropy,
+                                    (const unsigned char *)pers, strlen(pers));
+    if (ret != 0)
+        return mbedErr("rng", ret);
+    ret = mbedtls_x509_crt_parse_file(&ca, caFile.c_str());
+    if (ret < 0)
+        return mbedErr("CA fajl", ret);
+    ret = mbedtls_net_connect(&net, name.c_str(), port.c_str(), MBEDTLS_NET_PROTO_TCP);
+    if (ret != 0)
+        return mbedErr("kapcsolodas", ret);
+    ret = mbedtls_ssl_config_defaults(&conf, MBEDTLS_SSL_IS_CLIENT,
+                                      MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT);
+    if (ret != 0)
+        return mbedErr("config", ret);
+    mbedtls_ssl_conf_authmode(&conf, MBEDTLS_SSL_VERIFY_REQUIRED);
+    mbedtls_ssl_conf_ca_chain(&conf, &ca, 0);
+    mbedtls_ssl_conf_rng(&conf, mbedtls_ctr_drbg_random, &drbg);
+    mbedtls_ssl_conf_read_timeout(&conf, (uint32_t)timeoutMs);
+    ret = mbedtls_ssl_setup(&ssl, &conf);
+    if (ret != 0)
+        return mbedErr("setup", ret);
+    ret = mbedtls_ssl_set_hostname(&ssl, name.c_str()); // SNI + name check
+    if (ret != 0)
+        return mbedErr("hostname", ret);
+    mbedtls_ssl_set_bio(&ssl, &net, mbedtls_net_send, 0, mbedtls_net_recv_timeout);
+
+    while ((ret = mbedtls_ssl_handshake(&ssl)) != 0) {
+        if (ret != MBEDTLS_ERR_SSL_WANT_READ && ret != MBEDTLS_ERR_SSL_WANT_WRITE)
+            break;
+    }
+    if (ret != 0) {
+        const unsigned flags = mbedtls_ssl_get_verify_result(&ssl);
+        return ret == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED && flags ? verifyErr(flags) : mbedErr("TLS kezfogas", ret);
+    }
+    return std::string();
+}
+
+// Sends one request and reads its answer into *raw. Returns the error, empty on success.
+std::string exchange(Connection *c, const std::string &req, std::string *raw)
+{
+    int ret = 0;
+    size_t sent = 0;
+    while (sent < req.size()) {
+        ret = mbedtls_ssl_write(&c->ssl, (const unsigned char *)req.data() + sent, req.size() - sent);
+        if (ret == MBEDTLS_ERR_SSL_WANT_READ || ret == MBEDTLS_ERR_SSL_WANT_WRITE)
+            continue;
+        if (ret < 0)
+            return mbedErr("kuldes", ret);
+        sent += size_t(ret);
+    }
+    unsigned char buf[4096];
+    for (;;) {
+        ret = mbedtls_ssl_read(&c->ssl, buf, sizeof buf);
+        if (ret == MBEDTLS_ERR_SSL_WANT_READ || ret == MBEDTLS_ERR_SSL_WANT_WRITE)
+            continue;
+#if defined(MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET)
+        if (ret == MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET)
+            continue;
+#endif
+        if (ret == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY || ret == 0)
+            return std::string();
+        if (ret < 0) {
+            // Some servers just drop the TCP connection after the body.
+            return raw->empty() || ret != MBEDTLS_ERR_NET_CONN_RESET ? mbedErr("olvasas", ret) : std::string();
+        }
+        raw->append((const char *)buf, size_t(ret));
+        if (responseComplete(*raw))
+            return std::string();
+        if (raw->size() > 16u * 1024u * 1024u)
+            return "tul nagy valasz";
+    }
+}
+
 } // namespace
 
 bool tlsHttpGlobalInit()
@@ -153,123 +285,62 @@ TlsHttpResult tlsHttpGet(const std::string &host, const std::string &path,
     return tlsHttpRequest("GET", host, path, headers, std::string(), caFile, timeoutMs);
 }
 
+void tlsHttpClose()
+{
+    if (!g_open)
+        return;
+    mbedtls_ssl_close_notify(&g_open->ssl);
+    delete g_open;
+    g_open = 0;
+}
+
 TlsHttpResult tlsHttpRequest(const std::string &method, const std::string &host, const std::string &path,
                              const std::vector<std::string> &headers, const std::string &body,
                              const std::string &caFile, int timeoutMs)
 {
-    TlsHttpResult r;
-    mbedtls_net_context net;
-    mbedtls_ssl_context ssl;
-    mbedtls_ssl_config conf;
-    mbedtls_x509_crt ca;
-    mbedtls_entropy_context entropy;
-    mbedtls_ctr_drbg_context drbg;
-    mbedtls_net_init(&net);
-    mbedtls_ssl_init(&ssl);
-    mbedtls_ssl_config_init(&conf);
-    mbedtls_x509_crt_init(&ca);
-    mbedtls_entropy_init(&entropy);
-    mbedtls_ctr_drbg_init(&drbg);
-
-    // "host" or "host:port"
-    std::string name = host, port = "443";
-    const size_t colon = host.find(':');
-    if (colon != std::string::npos) {
-        name = host.substr(0, colon);
-        port = host.substr(colon + 1);
+    std::string req = method + " " + path + " HTTP/1.1\r\nHost: " + host + "\r\n";
+    for (size_t i = 0; i < headers.size(); ++i)
+        req += headers[i] + "\r\n";
+    if (method != "GET") {
+        char len[32];
+        snprintf(len, sizeof len, "%lu", (unsigned long)body.size());
+        if (!body.empty())
+            req += "Content-Type: application/json\r\n";
+        req += std::string("Content-Length: ") + len + "\r\n";
     }
-    int ret = 0;
+    req += "\r\n";
+    req += body;
+
+    TlsHttpResult r;
     std::string raw;
-    const char *pers = "syncberry";
-    do {
-        ret = mbedtls_ctr_drbg_seed(&drbg, mbedtls_entropy_func, &entropy,
-                                    (const unsigned char *)pers, strlen(pers));
-        if (ret != 0) { r.error = mbedErr("rng", ret); break; }
-        ret = mbedtls_x509_crt_parse_file(&ca, caFile.c_str());
-        if (ret < 0) { r.error = mbedErr("CA fajl", ret); break; }
-        ret = mbedtls_net_connect(&net, name.c_str(), port.c_str(), MBEDTLS_NET_PROTO_TCP);
-        if (ret != 0) { r.error = mbedErr("kapcsolodas", ret); break; }
-        ret = mbedtls_ssl_config_defaults(&conf, MBEDTLS_SSL_IS_CLIENT,
-                                          MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT);
-        if (ret != 0) { r.error = mbedErr("config", ret); break; }
-        mbedtls_ssl_conf_authmode(&conf, MBEDTLS_SSL_VERIFY_REQUIRED);
-        mbedtls_ssl_conf_ca_chain(&conf, &ca, 0);
-        mbedtls_ssl_conf_rng(&conf, mbedtls_ctr_drbg_random, &drbg);
-        mbedtls_ssl_conf_read_timeout(&conf, (uint32_t)timeoutMs);
-        ret = mbedtls_ssl_setup(&ssl, &conf);
-        if (ret != 0) { r.error = mbedErr("setup", ret); break; }
-        ret = mbedtls_ssl_set_hostname(&ssl, name.c_str()); // SNI + name check
-        if (ret != 0) { r.error = mbedErr("hostname", ret); break; }
-        mbedtls_ssl_set_bio(&ssl, &net, mbedtls_net_send, 0, mbedtls_net_recv_timeout);
-
-        while ((ret = mbedtls_ssl_handshake(&ssl)) != 0) {
-            if (ret != MBEDTLS_ERR_SSL_WANT_READ && ret != MBEDTLS_ERR_SSL_WANT_WRITE)
-                break;
-        }
-        if (ret != 0) {
-            const unsigned flags = mbedtls_ssl_get_verify_result(&ssl);
-            r.error = (ret == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED && flags)
-                          ? verifyErr(flags) : mbedErr("TLS kezfogas", ret);
-            break;
-        }
-        r.tlsInfo = std::string(mbedtls_ssl_get_version(&ssl)) + " " + mbedtls_ssl_get_ciphersuite(&ssl);
-
-        std::string req = method + " " + path + " HTTP/1.1\r\nHost: " + host + "\r\n";
-        for (size_t i = 0; i < headers.size(); ++i)
-            req += headers[i] + "\r\n";
-        if (method != "GET") {
-            char len[32];
-            snprintf(len, sizeof len, "%lu", (unsigned long)body.size());
-            if (!body.empty())
-                req += "Content-Type: application/json\r\n";
-            req += std::string("Content-Length: ") + len + "\r\n";
-        }
-        req += "Connection: close\r\n\r\n";
-        req += body;
-        size_t sent = 0;
-        while (sent < req.size()) {
-            ret = mbedtls_ssl_write(&ssl, (const unsigned char *)req.data() + sent, req.size() - sent);
-            if (ret == MBEDTLS_ERR_SSL_WANT_READ || ret == MBEDTLS_ERR_SSL_WANT_WRITE)
-                continue;
-            if (ret < 0)
-                break;
-            sent += size_t(ret);
-        }
-        if (ret < 0) { r.error = mbedErr("kuldes", ret); break; }
-
-        unsigned char buf[4096];
-        for (;;) {
-            ret = mbedtls_ssl_read(&ssl, buf, sizeof buf);
-            if (ret == MBEDTLS_ERR_SSL_WANT_READ || ret == MBEDTLS_ERR_SSL_WANT_WRITE)
-                continue;
-#if defined(MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET)
-            if (ret == MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET)
-                continue;
-#endif
-            if (ret == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY || ret == 0)
-                break;
-            if (ret < 0) {
-                // Some servers just drop the TCP connection after the body.
-                if (raw.empty() || ret != MBEDTLS_ERR_NET_CONN_RESET)
-                    r.error = mbedErr("olvasas", ret);
-                break;
+    for (;;) {
+        if (g_open && (g_open->host != host || !g_open->isIdle()))
+            tlsHttpClose();
+        const bool reused = g_open != 0;
+        if (!reused) {
+            g_open = new Connection;
+            r.error = g_open->open(host, caFile, timeoutMs);
+            if (!r.error.empty()) {
+                tlsHttpClose();
+                return r;
             }
-            raw.append((const char *)buf, size_t(ret));
-            if (responseComplete(raw))
-                break;
-            if (raw.size() > 16u * 1024u * 1024u) { r.error = "tul nagy valasz"; break; }
         }
-        mbedtls_ssl_close_notify(&ssl);
-    } while (0);
-
+        r.tlsInfo = std::string(mbedtls_ssl_get_version(&g_open->ssl)) + " " + mbedtls_ssl_get_ciphersuite(&g_open->ssl);
+        raw.clear();
+        r.error = exchange(g_open, req, &raw);
+        // The server may have closed the connection just as the request was sent.
+        // Repeating anything but a GET could do the same thing twice.
+        if (!reused || !raw.empty() || method != "GET")
+            break;
+        tlsHttpClose();
+    }
+    size_t hdrEnd = 0;
+    long long bodyLen = -1;
+    bool chunked = false, keep = false;
+    if (!r.error.empty() || !responseComplete(raw) || !headerInfo(raw, &hdrEnd, &bodyLen, &chunked, &keep) || !keep
+            || (!chunked && (long long)(raw.size() - hdrEnd) != bodyLen))
+        tlsHttpClose();
     if (r.error.empty())
         parseResponse(raw, &r);
-
-    mbedtls_net_free(&net);
-    mbedtls_ssl_free(&ssl);
-    mbedtls_ssl_config_free(&conf);
-    mbedtls_x509_crt_free(&ca);
-    mbedtls_ctr_drbg_free(&drbg);
-    mbedtls_entropy_free(&entropy);
     return r;
 }
