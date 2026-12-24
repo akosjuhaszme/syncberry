@@ -2,6 +2,7 @@
 #ifndef SYNCCONTROLLER_H
 #define SYNCCONTROLLER_H
 
+#include "NotionStore.h"
 #include "RememberStore.h"
 #include "TickTickParse.h"
 #include "TickTickWrite.h"
@@ -19,11 +20,12 @@
 #include <QString>
 #include <QStringList>
 
-// QML-facing controller: token setting, TickTick <-> Remember sync, log.
+// QML-facing controller: token setting, TickTick <-> Remember sync, Notion -> Remember, log.
 class SyncController : public QObject
 {
     Q_OBJECT
     Q_PROPERTY(bool hasToken READ hasToken NOTIFY tokenChanged)
+    Q_PROPERTY(bool hasNotion READ hasNotion NOTIFY tokenChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     Q_PROPERTY(QString log READ log NOTIFY logChanged)
     Q_PROPERTY(QString lastSync READ lastSync NOTIFY busyChanged)
@@ -45,6 +47,7 @@ public:
     static int interval(const QSettings &settings);
 
     bool hasToken() const;
+    bool hasNotion() const;
     bool busy() const { return m_busy; }
     QString log() const; // newest line first
     QString lastSync() const;
@@ -66,6 +69,8 @@ public:
     Q_INVOKABLE void restoreDeleted();
     Q_INVOKABLE void setToken(const QString &token);
     Q_INVOKABLE void clearToken();
+    Q_INVOKABLE void setNotionToken(const QString &token);
+    Q_INVOKABLE void clearNotionToken();
     Q_INVOKABLE void copyLog();
 
 public slots:
@@ -89,11 +94,13 @@ private slots:
     void onMissingChecked();
     void onChangesSent();
     void onSelfTestDone();
+    void onNotionFetched();
 
 private:
     void get(const QString &path, const char *slot);
     void fetchNextProject();
-    void finish(bool ok);
+    void finish(bool ok); // the TickTick part is done, Notion is next
+    void done(bool ok);
     void checkMissing();
     void collectNewAndSend();
     void sendChanges();
@@ -112,6 +119,8 @@ private:
     bool m_tlsLogged;
     bb::pim::notebook::NotebookService *m_service;
     RememberStore m_store;
+    NotionStore m_notion;
+    bool m_tickTickOk;
     QSettings m_settings;
     bool m_busy;
     QStringList m_log; // oldest line first

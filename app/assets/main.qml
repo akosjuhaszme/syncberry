@@ -26,7 +26,7 @@ NavigationPane {
             ActionItem {
                 title: qsTr("Sync")
                 ActionBar.placement: ActionBarPlacement.OnBar
-                enabled: sync.hasToken && !sync.busy
+                enabled: (sync.hasToken || sync.hasNotion) && !sync.busy
                 onTriggered: sync.syncNow()
             },
             ActionItem {
@@ -41,17 +41,23 @@ NavigationPane {
                 onTriggered: sync.copyLog()
             },
             ActionItem {
-                title: qsTr("Remove token")
+                title: qsTr("Remove TickTick token")
                 ActionBar.placement: ActionBarPlacement.InOverflow
                 enabled: sync.hasToken
                 onTriggered: sync.clearToken()
+            },
+            ActionItem {
+                title: qsTr("Remove Notion token")
+                ActionBar.placement: ActionBarPlacement.InOverflow
+                enabled: sync.hasNotion && !sync.busy
+                onTriggered: sync.clearNotionToken()
             }
         ]
         ScrollView {
             Container {
                 topPadding: 20; leftPadding: 20; rightPadding: 20; bottomPadding: 20
                 Label {
-                    text: "TickTick ↔ Remember"
+                    text: sync.hasNotion ? "TickTick ↔ Remember, Notion → Remember" : "TickTick ↔ Remember"
                     multiline: true
                     textStyle.base: SystemDefaults.TextStyles.SubtitleText
                 }
@@ -67,8 +73,24 @@ NavigationPane {
                         inputMode: TextFieldInputMode.Password
                     }
                     Button {
-                        text: qsTr("Save token")
+                        text: qsTr("Save TickTick token")
                         onClicked: { sync.setToken(tokenField.text); tokenField.text = "" }
+                    }
+                }
+                Container {
+                    visible: !sync.hasNotion
+                    Label {
+                        text: qsTr("Notion notes (optional, read-only). Create an internal connection at app.notion.com/developers/connections with only \"Read content\", share your pages with it, and enter its API token:")
+                        multiline: true
+                    }
+                    TextField {
+                        id: notionField
+                        hintText: "ntn_..."
+                        inputMode: TextFieldInputMode.Password
+                    }
+                    Button {
+                        text: qsTr("Save Notion token")
+                        onClicked: { sync.setNotionToken(notionField.text); notionField.text = "" }
                     }
                 }
                 Label {

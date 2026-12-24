@@ -32,6 +32,9 @@ struct PhoneChanges {
     PhoneChanges() : kept(0), deleted(0), moved(0) {}
 };
 
+// The entry's text with its line breaks, also if Remember stores it as HTML.
+QString rememberPlainText(const bb::pim::notebook::NotebookEntry &entry);
+
 // Writes TickTick data into the native Remember database and detects what was
 // changed on the phone since SyncBerry last wrote an entry ("base/<task id>").
 // Remember decides note vs task by the folder: task lists get their own

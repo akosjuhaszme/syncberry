@@ -1,6 +1,6 @@
 # SyncBerry
 
-Native BlackBerry 10 (Cascades) app that syncs [TickTick](https://ticktick.com/) with **Remember**, the task and note app built into the phone. No new to-do app to learn: your tasks and notes show up where BlackBerry already keeps them.
+Native BlackBerry 10 (Cascades) app that syncs [TickTick](https://ticktick.com/) and [Notion](https://www.notion.com/) with **Remember**, the task and note app built into the phone. No new to-do app to learn: your tasks and notes show up where BlackBerry already keeps them.
 
 **A rooted BlackBerry 10 phone with Development Mode is required.** BlackBerry's signing servers are gone, so SyncBerry can only be installed as an unsigned development `.bar`.
 
@@ -28,12 +28,19 @@ Built, but not separately confirmed on the phone yet:
 - Due dates and tags edited on the phone
 - Tasks deleted in TickTick disappearing from the phone
 - Asking for approval before many deletions at once
+- Notion pages arriving as notes in Remember (read-only: nothing is changed in Notion)
 
 ## Setup
 
 1. Download the `.bar` from the latest successful [remembersync-bar run](https://github.com/akosjuhaszme/syncberry/actions/workflows/remembersync.yml) (artifact `remembersync-dev-bar`, a GitHub login is needed) and sideload it to the rooted phone.
 2. In TickTick on the web, create a personal API token (Settings > Account > API Token).
 3. Open SyncBerry, enter the token and start a sync. The token is stored on the phone.
+
+For Notion (optional, also works without TickTick):
+
+1. Create an internal connection at [app.notion.com/developers/connections](https://app.notion.com/developers/connections). In its Configuration tab, "Read content" is the only capability SyncBerry needs.
+2. Share the pages you want on the phone with it: in the Content access tab, or in the page's ••• menu under Connections. Subpages are included.
+3. Enter the connection's API token in SyncBerry and start a sync.
 
 Try it with a few unimportant tasks first, because this is an alpha that can change and delete tasks in your TickTick account.
 
@@ -43,7 +50,7 @@ Try it with a few unimportant tasks first, because this is an alpha that can cha
 - [FEASIBILITY.md](FEASIBILITY.md): the original research (Hungarian)
 - `spike/`: the small test app that first tried out the Remember API
 
-SyncBerry is an independent project and is not affiliated with TickTick or BlackBerry. If you like it, you can [buy me a coffee on Ko-fi](https://ko-fi.com/akosjuhaszme).
+SyncBerry is an independent project and is not affiliated with TickTick, Notion or BlackBerry. If you like it, you can [buy me a coffee on Ko-fi](https://ko-fi.com/akosjuhaszme).
 
 ## License
 

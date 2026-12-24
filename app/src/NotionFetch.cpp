@@ -1,0 +1,163 @@
+// SPDX-License-Identifier: MIT
+#include "NotionFetch.h"
+#include "TlsHttp.h"
+#include "Version.h"
+
+#include <QElapsedTimer>
+#include <QVariantList>
+#include <bb/data/JsonDataAccess>
+#include <unistd.h>
+
+static const char *kHost = "api.notion.com";
+static const char *kVersion = "2026-03-11";
+static const int kPause = 350;          // ms between requests: Notion allows 180 a minute
+static const int kTimeout = 30000;      // ms
+static const int kMaxWait = 20;         // seconds
+static const int kMaxLists = 20;        // of 50 pages each
+static const int kMaxText = 20000;      // characters of one note
+
+struct Client {
+    std::vector<std::string> headers;
+    std::string caFile;
+    int budgetMs;
+    QElapsedTimer clock;
+    QString tlsInfo;
+
+    bool timeLeft() const { return clock.elapsed() < budgetMs; }
+    int request(const char *method, const QByteArray &path, const QByteArray &json, QVariantMap *reply, QString *error);
+};
+
+// Every request here only reads, so all of them, the POST for searching too, can be repeated.
+int Client::request(const char *method, const QByteArray &path, const QByteArray &json, QVariantMap *reply, QString *error)
+{
+    TlsHttpResult r;
+    for (int attempt = 0; ; ++attempt) {
+        usleep(kPause * 1000);
+        r = tlsHttpRequest(method, kHost, path.constData(), headers, std::string(json.constData(), json.size()), caFile, kTimeout);
+        const bool temporary = r.error.empty() && (r.status == 429 || (r.status >= 500 && r.status <= 599));
+        const int wait = r.retryAfter > 0 ? r.retryAfter : 2;
+        if (!temporary || attempt == 1 || wait > kMaxWait || clock.elapsed() + wait * 1000 >= budgetMs)
+            break;
+        sleep(wait);
+    }
+    if (tlsInfo.isEmpty())
+        tlsInfo = QString::fromUtf8(r.tlsInfo.c_str());
+    if (!r.error.empty()) {
+        *error = QString::fromUtf8(r.error.c_str());
+        return 0;
+    }
+    bb::data::JsonDataAccess access;
+    *reply = access.loadFromBuffer(QByteArray(r.body.data(), int(r.body.size()))).toMap();
+    const bool valid = !access.hasError();
+    if (r.status == 401)
+        *error = "the token is invalid or has expired";
+    else if (r.status == 403)
+        *error = "the connection needs the \"Read content\" capability";
+    else if (r.status != 200)
+        *error = QString("HTTP %1 %2").arg(r.status).arg(reply->value("message").toString().left(200));
+    else if (!valid)
+        *error = "invalid JSON";
+    return r.status == 200 && !valid ? 0 : r.status;
+}
+
+// Page ids go into paths, so only what an id can consist of is let through.
+static bool isId(const QString &id)
+{
+    for (int i = 0; i < id.size(); ++i)
+        if (!id.at(i).isLetterOrNumber() && id.at(i) != QLatin1Char('-'))
+            return false;
+    return !id.isEmpty();
+}
+
+NotionResult notionFetch(const NotionJob &job)
+{
+    NotionResult result;
+    Client http;
+    http.headers.push_back("Authorization: Bearer " + std::string(job.token.constData(), job.token.size()));
+    http.headers.push_back(std::string("Notion-Version: ") + kVersion);
+    http.headers.push_back("Accept: application/json");
+    http.headers.push_back("User-Agent: SyncBerry/" SYNCBERRY_VERSION " (BlackBerry 10)");
+    http.caFile = job.caFile.constData();
+    http.budgetMs = job.budgetMs;
+    http.clock.start();
+
+    QList<NotionPage> changed;
+    QString cursor;
+    bool complete = false;
+    for (int n = 0; n < kMaxLists && !complete; ++n) {
+        if (n && !http.timeLeft())
+            break;
+        QByteArray query = "{\"filter\":{\"property\":\"object\",\"value\":\"page\"},"
+                           "\"sort\":{\"timestamp\":\"last_edited_time\",\"direction\":\"descending\"},\"page_size\":50";
+        if (!cursor.isEmpty())
+            query += ",\"start_cursor\":\"" + cursor.toLatin1() + "\"";
+        QVariantMap reply;
+        const int status = http.request("POST", "/v1/search", query + "}", &reply, &result.error);
+        result.tlsInfo = http.tlsInfo;
+        if (status != 200)
+            return result;
+        const QVariantList list = reply.value("results").toList();
+        for (int i = 0; i < list.size(); ++i) {
+            const NotionPage p = notionParsePage(list.at(i).toMap());
+            if (!isId(p.id) || result.seen.contains(p.id))
+                continue;
+            result.seen.insert(p.id);
+            if (p.trashed) {
+                if (job.known.contains(p.id))
+                    result.trashed << p.id;
+            } else if (!job.skip.contains(p.id) && (!job.known.contains(p.id) || job.known.value(p.id) != p.edited)) {
+                changed << p;
+            }
+        }
+        cursor = reply.value("next_cursor").toString();
+        if (!reply.value("has_more").toBool()) {
+            complete = reply.value("request_status").toMap().value("type").toString() != QLatin1String("incomplete");
+            break;
+        }
+        if (!isId(cursor))
+            break;
+    }
+
+    for (int i = 0; i < changed.size(); ++i) {
+        if (!http.timeLeft()) {
+            result.waiting = changed.size() - i;
+            break;
+        }
+        NotionPage p = changed.at(i);
+        QVariantMap reply;
+        QString error;
+        const int status = http.request("GET", "/v1/pages/" + p.id.toLatin1() + "/markdown?markdown_version=v1",
+                                        QByteArray(), &reply, &error);
+        if (status != 200 || !reply.contains("markdown")) {
+            ++result.failed;
+            if (!status) { // no connection: the other pages would fail too
+                result.error = error;
+                result.waiting = changed.size() - i - 1;
+                return result;
+            }
+            continue;
+        }
+        p.text = notionMarkdownToText(reply.value("markdown").toString());
+        if (p.text.size() > kMaxText || reply.value("truncated").toBool())
+            p.text = p.text.left(kMaxText) + "\n\n(The rest of this page is only in Notion.)";
+        result.changed << p;
+    }
+
+    // The search may leave a page out, so it alone does not prove that a page is gone.
+    for (QMap<QString, QString>::const_iterator it = job.known.constBegin(); complete && it != job.known.constEnd(); ++it) {
+        if (result.seen.contains(it.key()) || job.unshared.contains(it.key()) || !isId(it.key()))
+            continue;
+        if (!http.timeLeft())
+            break;
+        QVariantMap reply;
+        QString error;
+        const int status = http.request("GET", "/v1/pages/" + it.key().toLatin1(), QByteArray(), &reply, &error);
+        if (status == 200 && notionParsePage(reply).trashed)
+            result.trashed << it.key();
+        else if (status == 404)
+            result.unshared << it.key();
+        else if (!status)
+            break;
+    }
+    return result;
+}

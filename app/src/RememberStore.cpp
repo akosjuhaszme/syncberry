@@ -82,7 +82,7 @@ static QString entryText(const TtTask &task, const TtProject &project, bool isNo
     return text;
 }
 
-static QString entryPlainText(const NotebookEntry &entry)
+QString rememberPlainText(const NotebookEntry &entry)
 {
     const NotebookEntryDescription d = entry.description();
     if (d.type() != NotebookEntryDescription::HTML)
@@ -105,7 +105,7 @@ static QString textInfo(const NotebookEntry &entry)
 {
     const NotebookEntryDescription d = entry.description();
     const bool html = d.type() == NotebookEntryDescription::HTML;
-    const int read = entryPlainText(entry).size();
+    const int read = rememberPlainText(entry).size();
     QString s = QString::fromUtf8("Text on the phone: %1 characters (%2: %3, plain: %4): %5\n")
                     .arg(read).arg(html ? "HTML" : "not HTML").arg(d.text().size()).arg(d.plainText().size()).arg(entry.title());
     if (html && !read)
@@ -116,7 +116,7 @@ static QString textInfo(const NotebookEntry &entry)
 static bool sameText(const NotebookEntry &entry, const QString &title, const QString &text)
 {
     return entry.title().simplified() == title.simplified()
-        && entryPlainText(entry).simplified() == text.simplified();
+        && rememberPlainText(entry).simplified() == text.simplified();
 }
 
 // Deletes an entry SyncBerry wrote. An entry that is already gone counts as deleted.
@@ -137,10 +137,14 @@ QSet<QString> RememberStore::mappedEntryIds() const
 {
     QSet<QString> ids;
     QSettings s;
-    s.beginGroup("entry");
-    const QStringList keys = s.childKeys();
-    for (int i = 0; i < keys.size(); ++i)
-        ids.insert(s.value(keys.at(i)).toString().section('|', 0, 0));
+    static const char *const groups[] = { "entry", "notionEntry" }; // see NotionStore
+    for (int g = 0; g < 2; ++g) {
+        s.beginGroup(groups[g]);
+        const QStringList keys = s.childKeys();
+        for (int i = 0; i < keys.size(); ++i)
+            ids.insert(s.value(keys.at(i)).toString().section('|', 0, 0));
+        s.endGroup();
+    }
     return ids;
 }
 
@@ -159,7 +163,7 @@ static EntryData dataOf(const NotebookEntry &entry)
 {
     EntryData d;
     d.title = entry.title();
-    d.text = entryPlainText(entry);
+    d.text = rememberPlainText(entry);
     d.due = entry.dueDateTime();
     d.completed = entry.status() == NotebookEntryStatus::Completed;
     return d;
@@ -668,7 +672,7 @@ bool RememberStore::hasLookalike(const QVariantMap &base) const
                 continue;
             const NotebookEntry e = m_service->notebookEntry(entries.at(i).id());
             if (e.isValid() && ((!title.isEmpty() && e.title().simplified() == title)
-                                || (!text.isEmpty() && entryPlainText(e).simplified() == text)))
+                                || (!text.isEmpty() && rememberPlainText(e).simplified() == text)))
                 return true;
         }
     }

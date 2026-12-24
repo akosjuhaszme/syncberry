@@ -1,0 +1,243 @@
+// SPDX-License-Identifier: MIT
+#include "NotionStore.h"
+#include "RememberStore.h"
+
+#include <QCryptographicHash>
+#include <QDateTime>
+#include <QStringList>
+#include <bb/pim/notebook/Notebook>
+#include <bb/pim/notebook/NotebookEntryDescription>
+#include <bb/pim/notebook/NotebookEntryFilter>
+
+using namespace bb::pim::notebook;
+
+static const char *kFooter = "\n\n\xE2\x80\x94 Notion";
+static const char *kCopySuffix = " (phone version)";
+
+// Settings: "notionEntry/<page id>" = entry id, "notionBase/<page id>" = what
+// SyncBerry wrote last, "notionHidden/<page id>" = deleted on the phone.
+
+static QString contentHash(const QString &title, const QString &text)
+{
+    const QByteArray data = (title.simplified() + QChar(0x1f) + text.simplified()).toUtf8();
+    return QString::fromLatin1(QCryptographicHash::hash(data, QCryptographicHash::Sha1).toHex());
+}
+
+static QString contentHash(const NotebookEntry &entry)
+{
+    return contentHash(entry.title(), rememberPlainText(entry));
+}
+
+static QStringList keysOf(const char *group)
+{
+    QSettings s;
+    s.beginGroup(group);
+    return s.childKeys();
+}
+
+// Remember can give the id of a deleted entry to another one.
+bool NotionStore::isOurs(const NotebookEntry &entry, const QVariantMap &base) const
+{
+    return entry.isValid()
+        && (ttFormatDate(entry.creationDateTime()) == base.value("created").toString()
+            || entry.title().simplified() == base.value("title").toString().simplified()
+            || contentHash(entry) == base.value("hash").toString());
+}
+
+QSet<QString> NotionStore::linkedEntries() const
+{
+    QSet<QString> ids;
+    static const char *const groups[] = { "entry", "notionEntry" };
+    for (int g = 0; g < 2; ++g) {
+        const QStringList keys = keysOf(groups[g]);
+        for (int i = 0; i < keys.size(); ++i)
+            ids.insert(m_settings.value(QString("%1/%2").arg(groups[g], keys.at(i))).toString().section('|', 0, 0));
+    }
+    return ids;
+}
+
+void NotionStore::save(const QString &pageId, const NotebookEntry &entry, const QString &edited)
+{
+    QVariantMap b;
+    b.insert("title", entry.title());
+    b.insert("hash", contentHash(entry));
+    b.insert("created", ttFormatDate(entry.creationDateTime()));
+    b.insert("edited", edited);
+    m_settings.setValue("notionBase/" + pageId, b);
+    m_settings.setValue("notionEntry/" + pageId, entry.id().toString());
+}
+
+void NotionStore::forget(const QString &pageId)
+{
+    m_settings.remove("notionEntry/" + pageId);
+    m_settings.remove("notionBase/" + pageId);
+}
+
+void NotionStore::checkPhone(QString *log)
+{
+    QMap<QString, QString> missing; // content hash -> page id
+    const QStringList pages = keysOf("notionEntry");
+    for (int i = 0; i < pages.size(); ++i) {
+        const QVariantMap base = m_settings.value("notionBase/" + pages.at(i)).toMap();
+        const NotebookEntry e = m_service->notebookEntry(
+            NotebookEntryId(m_settings.value("notionEntry/" + pages.at(i)).toString()));
+        if (isOurs(e, base))
+            continue;
+        m_settings.remove("notionEntry/" + pages.at(i));
+        missing.insertMulti(base.value("hash").toString(), pages.at(i));
+    }
+    if (missing.isEmpty())
+        return;
+
+    // Moving an entry to another folder gives it a new id.
+    const QSet<QString> linked = linkedEntries();
+    const QList<Notebook> books = m_service->notebooks();
+    for (int k = 0; k < books.size() && !missing.isEmpty(); ++k) {
+        NotebookEntryFilter f;
+        f.setParentNotebookId(books.at(k).id());
+        const QList<NotebookEntry> entries = m_service->notebookEntries(f);
+        for (int i = 0; i < entries.size() && !missing.isEmpty(); ++i) {
+            if (linked.contains(entries.at(i).id().toString()))
+                continue;
+            const NotebookEntry e = m_service->notebookEntry(entries.at(i).id());
+            const QString hash = e.isValid() ? contentHash(e) : QString();
+            if (!missing.contains(hash))
+                continue;
+            const QString page = missing.take(hash);
+            save(page, e, m_settings.value("notionBase/" + page).toMap().value("edited").toString());
+        }
+    }
+    for (QMap<QString, QString>::const_iterator it = missing.constBegin(); it != missing.constEnd(); ++it) {
+        *log += QString("Deleted on the phone, stays in Notion: %1\n")
+                    .arg(m_settings.value("notionBase/" + it.value()).toMap().value("title").toString());
+        forget(it.value());
+        m_settings.setValue("notionHidden/" + it.value(), true);
+    }
+}
+
+int NotionStore::restoreDeleted()
+{
+    const QStringList hidden = keysOf("notionHidden");
+    for (int i = 0; i < hidden.size(); ++i)
+        m_settings.remove("notionHidden/" + hidden.at(i));
+    return hidden.size();
+}
+
+void NotionStore::fillJob(NotionJob *job) const
+{
+    const QStringList pages = keysOf("notionEntry");
+    for (int i = 0; i < pages.size(); ++i) {
+        const QVariantMap base = m_settings.value("notionBase/" + pages.at(i)).toMap();
+        job->known.insert(pages.at(i), base.value("edited").toString());
+        if (base.value("unshared").toBool())
+            job->unshared.insert(pages.at(i));
+    }
+    const QStringList hidden = keysOf("notionHidden");
+    for (int i = 0; i < hidden.size(); ++i)
+        job->skip.insert(hidden.at(i));
+}
+
+bool NotionStore::write(const NotionPage &page, QString *log)
+{
+    const QVariantMap base = m_settings.value("notionBase/" + page.id).toMap();
+    NotebookEntry entry = m_service->notebookEntry(
+        NotebookEntryId(m_settings.value("notionEntry/" + page.id).toString()));
+    const bool exists = isOurs(entry, base);
+    const QString text = page.text + QString::fromUtf8(kFooter);
+
+    // Notion only tells the minute of an edit, so one that is just a moment old
+    // may be followed by another with the same time: read the page again next time.
+    const int age = ttParseDate(page.edited).secsTo(QDateTime::currentDateTime());
+    const QString edited = age > -120 && age < 120 ? QString() : page.edited;
+
+    NotebookServiceResult::Type r = NotebookServiceResult::Success;
+    if (exists) {
+        const QString now = contentHash(entry);
+        if (now == contentHash(page.title, text)) {
+            save(page.id, entry, edited);
+            return true;
+        }
+        const NotebookId folder = entry.parentNotebookId();
+        if (now != base.value("hash").toString()) {
+            NotebookEntry copy;
+            copy.setTitle(entry.title() + kCopySuffix);
+            NotebookEntryDescription d;
+            d.setText(rememberPlainText(entry));
+            copy.setDescription(d);
+            copy.setStatus(NotebookEntryStatus::NotActionable);
+            r = m_service->addNotebookEntry(&copy, m_service->defaultNotesNotebook().id());
+            if (r != NotebookServiceResult::Success) {
+                *log += QString("Changed on both sides and copying failed (error %1), so it was not overwritten: %2\n")
+                            .arg(int(r)).arg(entry.title());
+                return false;
+            }
+            *log += QString("Changed on both sides, the phone's version was kept as a copy: %1\n").arg(entry.title());
+            // Never copy the same edit twice, even if the write below fails.
+            save(page.id, entry, QString());
+        }
+        NotebookEntryDescription d;
+        d.setText(text);
+        entry.setTitle(page.title);
+        entry.setDescription(d);
+        r = m_service->updateNotebookEntry(entry, folder);
+    } else {
+        NotebookEntryDescription d;
+        d.setText(text);
+        entry = NotebookEntry();
+        entry.setTitle(page.title);
+        entry.setDescription(d);
+        entry.setStatus(NotebookEntryStatus::NotActionable);
+        r = m_service->addNotebookEntry(&entry, m_service->defaultNotesNotebook().id());
+    }
+    if (r != NotebookServiceResult::Success) {
+        *log += QString("Error (%1) at: %2\n").arg(int(r)).arg(page.title);
+        return false;
+    }
+    const NotebookEntry written = m_service->notebookEntry(entry.id());
+    save(page.id, written.isValid() ? written : entry, edited);
+    return true;
+}
+
+bool NotionStore::remove(const QString &pageId, QString *log)
+{
+    const QVariantMap base = m_settings.value("notionBase/" + pageId).toMap();
+    const NotebookEntry e = m_service->notebookEntry(
+        NotebookEntryId(m_settings.value("notionEntry/" + pageId).toString()));
+    if (isOurs(e, base)) {
+        if (contentHash(e) != base.value("hash").toString() || !e.attachments().isEmpty()) {
+            *log += QString("Deleted in Notion but changed on the phone, so it stays here: %1\n").arg(e.title());
+        } else {
+            const NotebookServiceResult::Type r = m_service->deleteNotebookEntry(e.id());
+            if (r != NotebookServiceResult::Success && m_service->notebookEntry(e.id()).isValid()) {
+                *log += QString("Error (%1) at: %2\n").arg(int(r)).arg(e.title());
+                return false;
+            }
+            *log += QString("Deleted in Notion, deleted from the phone too: %1\n").arg(base.value("title").toString());
+        }
+    }
+    forget(pageId);
+    return true;
+}
+
+int NotionStore::apply(const NotionResult &result, QString *log)
+{
+    int failed = 0;
+    for (int i = 0; i < result.changed.size(); ++i)
+        failed += !write(result.changed.at(i), log);
+    for (int i = 0; i < result.trashed.size(); ++i)
+        failed += !remove(result.trashed.at(i), log);
+    const QStringList pages = keysOf("notionEntry");
+    for (int i = 0; i < pages.size(); ++i) {
+        const QString key = "notionBase/" + pages.at(i);
+        QVariantMap base = m_settings.value(key).toMap();
+        const bool before = base.value("unshared").toBool();
+        const bool now = result.unshared.contains(pages.at(i)) || (before && !result.seen.contains(pages.at(i)));
+        if (now == before)
+            continue;
+        base.insert("unshared", now);
+        m_settings.setValue(key, base);
+        if (now)
+            *log += QString("No longer shared by Notion, stays on the phone: %1\n").arg(base.value("title").toString());
+    }
+    return failed;
+}

@@ -1,6 +1,6 @@
-# SyncBerry (v0.5): how the sync behaves
+# SyncBerry (v0.6): how the sync behaves
 
-TickTick ↔ BlackBerry 10 Remember, native Cascades app.
+TickTick ↔ BlackBerry 10 Remember, and Notion → Remember. Native Cascades app.
 
 - **Sign-in:** personal TickTick API token (web: Settings > Account > API Token), stored on the phone.
 - **Folders:** task lists get their own Remember folders (`TickTick: <list>`). NOTE lists, and single notes in task lists (task `kind` = `NOTE`), go into the built-in "Unfiled Entries - Notes" folder.
@@ -16,6 +16,16 @@ TickTick ↔ BlackBerry 10 Remember, native Cascades app.
 - **Log:** `log.txt` in the app's own folder on the phone, written by both programs.
 
 Build: `.github/workflows/remembersync.yml`. bb10-build compiles, and the BlackBerry 10.3.1 SDK makes the package, because bb10-build's packager leaves out the background program.
+
+## Notion
+
+- **Read-only:** pages shared with your Notion connection become notes in "Unfiled Entries - Notes", ending with a `— Notion` line. SyncBerry never writes to Notion, and never sends these notes to TickTick.
+- **Content:** plain text. Checkboxes, lists, tables, code and links stay readable; images and files appear only as `[image]` or `[file]`. Subpages are notes of their own. Database entries arrive without their properties. A note holds up to 20,000 characters.
+- **Edited on the phone:** the edit stays on the phone. If the page changes in Notion later, the note is updated and your version is kept as a copy.
+- **Deleted on the phone:** the page stays in Notion and does not come back, unless you choose "Bring back entries deleted here".
+- **Moved to Notion's trash:** the note is deleted from the phone, unless you edited it there or attached something. A page that is no longer shared stays on the phone.
+- **Many pages:** Notion allows about three requests a second, so the first sync can take several rounds. Up to 1,000 pages are listed, newest first.
+- API version 2026-03-11, with Notion's enhanced markdown (`src/Notion*`).
 
 ## TLS
 
