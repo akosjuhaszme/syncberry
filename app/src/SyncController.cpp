@@ -151,7 +151,9 @@ SyncController::SyncController(Mode mode, QObject *parent)
       m_errors(0),
       m_heldDeletes(0),
       m_pending(0),
+      m_pendingNotion(0),
       m_pendingBefore(0),
+      m_approvedNotion(0),
       m_approved(0)
 {
     m_store.setWritable(writable());
@@ -164,6 +166,7 @@ SyncController::SyncController(Mode mode, QObject *parent)
     if (m_mode == Background)
         return;
     m_pending = m_settings.value("pending").toInt();
+    m_pendingNotion = m_settings.value("pendingNotion").toInt();
     append("SyncBerry " SYNCBERRY_VERSION);
     append(hasToken() ? "TickTick token is set."
                       : "Enter your TickTick API token (TickTick web: Settings > Account > API Token).");
@@ -255,8 +258,10 @@ void SyncController::refresh()
 {
     m_settings.sync();
     loadLog();
-    if (!m_busy)
+    if (!m_busy) {
         m_pending = m_settings.value("pending").toInt();
+        m_pendingNotion = m_settings.value("pendingNotion").toInt();
+    }
     emit logChanged();
     emit busyChanged();
     emit writeBackChanged();
@@ -321,6 +326,9 @@ void SyncController::setNotionToken(const QString &token)
 void SyncController::clearNotionToken()
 {
     m_settings.remove("notionToken");
+    m_pendingNotion = 0;
+    m_settings.setValue("pendingNotion", 0);
+    emit writeBackChanged();
     m_settings.sync();
     append("Notion token removed. The notes stay on the phone.");
     emit tokenChanged();
@@ -407,9 +415,10 @@ void SyncController::disableWriteBack()
 
 void SyncController::sendPending()
 {
-    if (m_busy || !m_pending)
+    if (m_busy || !pending())
         return;
     m_approved = m_pending;
+    m_approvedNotion = m_pendingNotion;
     syncNow();
 }
 
@@ -516,14 +525,14 @@ void SyncController::syncNow()
     if (!lock()) {
         append(QString::fromUtf8(m_mode == Background ? "The app is syncing, so the background program skipped it."
                                                       : "A background sync is running, try again in a minute."));
-        m_approved = 0;
+        m_approved = m_approvedNotion = 0;
         return;
     }
     m_busy = true;
     emit busyChanged();
     m_started.start();
     m_settings.sync(); // the other program may have changed something
-    m_pendingBefore = m_settings.value("pending").toInt();
+    m_pendingBefore = m_settings.value("pending").toInt() + m_settings.value("pendingNotion").toInt();
     m_store.setWritable(writable());
     m_closedProjects.clear();
     m_heldDeletes = 0;
@@ -858,6 +867,17 @@ void SyncController::finish(bool ok)
     job.caFile = caFile();
     job.budgetMs = m_mode == Background ? kNotionBackgroundBudget : kNotionBudget;
     m_notion.fillJob(&job);
+    job.edits = m_notion.phoneEdits();
+    // Many edited notes at once may mean that Remember's data is damaged.
+    const int edits = job.edits.size();
+    const bool held = edits > kMaxUnapproved && edits > m_approvedNotion;
+    m_pendingNotion = held ? edits : 0;
+    m_settings.setValue("pendingNotion", m_pendingNotion);
+    emit writeBackChanged();
+    if (held) {
+        append(QString("%1 edited Notion notes are waiting for your approval.").arg(edits));
+        job.edits.clear();
+    }
     QFutureWatcher<NotionResult> *w = new QFutureWatcher<NotionResult>(this);
     connect(w, SIGNAL(finished()), this, SLOT(onNotionFetched()));
     w->setFuture(QtConcurrent::run(notionFetch, job));
@@ -896,7 +916,7 @@ void SyncController::onNotionFetched()
 void SyncController::done(bool ok)
 {
     tlsHttpClose();
-    m_approved = 0;
+    m_approved = m_approvedNotion = 0;
     const QDateTime now = QDateTime::currentDateTime();
     const QString shown = now.toString("yyyy.MM.dd hh:mm");
     m_settings.setValue("lastRun", now);
@@ -912,8 +932,9 @@ void SyncController::done(bool ok)
     }
     if (m_mode == Background) {
         m_settings.remove("backgroundStarted");
-        if (m_settings.value("pending").toInt() > m_pendingBefore)
-            emit approvalNeeded(m_settings.value("pending").toInt());
+        const int waiting = m_settings.value("pending").toInt() + m_settings.value("pendingNotion").toInt();
+        if (waiting > m_pendingBefore)
+            emit approvalNeeded(waiting);
     }
     m_settings.sync();
     unlock();

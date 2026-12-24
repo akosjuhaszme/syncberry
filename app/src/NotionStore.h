@@ -11,8 +11,8 @@
 #include <bb/pim/notebook/NotebookEntry>
 #include <bb/pim/notebook/NotebookService>
 
-// Shows Notion pages as notes in Remember's built-in notes folder. One-way:
-// what is changed on the phone never reaches Notion.
+// Shows Notion pages as notes in Remember's built-in notes folder and finds the
+// ones edited on the phone.
 class NotionStore
 {
 public:
@@ -24,12 +24,15 @@ public:
     // Lets the next sync bring back the notes deleted on the phone. Returns how many.
     int restoreDeleted();
     void fillJob(NotionJob *job) const;
+    // Notes edited on the phone that Notion does not have yet.
+    QList<NotionEdit> phoneEdits() const;
     // Writes the changes to Remember. Returns how many notes failed.
     int apply(const NotionResult &result, QString *log);
 
 private:
     bool isOurs(const bb::pim::notebook::NotebookEntry &entry, const QVariantMap &base) const;
     QSet<QString> linkedEntries() const;
+    void noteSent(const NotionSent &sent, QString *log);
     bool write(const NotionPage &page, QString *log);
     bool remove(const QString &pageId, QString *log);
     void forget(const QString &pageId);

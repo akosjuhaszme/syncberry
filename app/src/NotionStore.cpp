@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "NotionStore.h"
 #include "RememberStore.h"
+#include "Version.h"
 
-#include <QCryptographicHash>
 #include <QDateTime>
 #include <QStringList>
 #include <bb/pim/notebook/Notebook>
@@ -11,21 +11,14 @@
 
 using namespace bb::pim::notebook;
 
-static const char *kFooter = "\n\n\xE2\x80\x94 Notion";
 static const char *kCopySuffix = " (phone version)";
 
 // Settings: "notionEntry/<page id>" = entry id, "notionBase/<page id>" = what
 // SyncBerry wrote last, "notionHidden/<page id>" = deleted on the phone.
 
-static QString contentHash(const QString &title, const QString &text)
-{
-    const QByteArray data = (title.simplified() + QChar(0x1f) + text.simplified()).toUtf8();
-    return QString::fromLatin1(QCryptographicHash::hash(data, QCryptographicHash::Sha1).toHex());
-}
-
 static QString contentHash(const NotebookEntry &entry)
 {
-    return contentHash(entry.title(), rememberPlainText(entry));
+    return notionHash(entry.title(), rememberPlainText(entry));
 }
 
 static QStringList keysOf(const char *group)
@@ -137,13 +130,63 @@ void NotionStore::fillJob(NotionJob *job) const
         job->skip.insert(hidden.at(i));
 }
 
+// Marks an edit Notion cannot take, so that it is tried again only when it
+// changes or after an update of SyncBerry.
+static QString refusal(const QString &hash)
+{
+    return QString(SYNCBERRY_VERSION " ") + hash;
+}
+
+QList<NotionEdit> NotionStore::phoneEdits() const
+{
+    QList<NotionEdit> out;
+    const QStringList pages = keysOf("notionEntry");
+    for (int i = 0; i < pages.size(); ++i) {
+        const QVariantMap base = m_settings.value("notionBase/" + pages.at(i)).toMap();
+        const NotebookEntry e = m_service->notebookEntry(
+            NotebookEntryId(m_settings.value("notionEntry/" + pages.at(i)).toString()));
+        if (!isOurs(e, base) || base.value("unshared").toBool())
+            continue;
+        NotionEdit edit;
+        edit.hash = contentHash(e);
+        edit.baseHash = base.value("hash").toString();
+        if (edit.hash == edit.baseHash || base.value("refused").toString() == refusal(edit.hash))
+            continue;
+        edit.id = pages.at(i);
+        edit.title = e.title();
+        edit.text = notionPageText(rememberPlainText(e));
+        edit.baseEdited = base.value("edited").toString();
+        out << edit;
+    }
+    return out;
+}
+
+void NotionStore::noteSent(const NotionSent &sent, QString *log)
+{
+    const QString key = "notionBase/" + sent.id;
+    QVariantMap base = m_settings.value(key).toMap();
+    if (sent.problem.isEmpty()) {
+        base.insert("title", sent.title);
+        base.insert("hash", sent.hash);
+        base.insert("edited", QString()); // read the page again next time
+        base.remove("refused");
+        if (sent.wrote)
+            *log += QString("Changed in Notion too: %1\n").arg(sent.title);
+    } else {
+        if (!sent.keepTrying)
+            base.insert("refused", refusal(sent.hash));
+        *log += QString("Stays on the phone only (%1): %2\n").arg(sent.problem, sent.title);
+    }
+    m_settings.setValue(key, base);
+}
+
 bool NotionStore::write(const NotionPage &page, QString *log)
 {
     const QVariantMap base = m_settings.value("notionBase/" + page.id).toMap();
     NotebookEntry entry = m_service->notebookEntry(
         NotebookEntryId(m_settings.value("notionEntry/" + page.id).toString()));
     const bool exists = isOurs(entry, base);
-    const QString text = page.text + QString::fromUtf8(kFooter);
+    const QString text = notionNoteText(page.text);
 
     // Notion only tells the minute of an edit, so one that is just a moment old
     // may be followed by another with the same time: read the page again next time.
@@ -153,8 +196,15 @@ bool NotionStore::write(const NotionPage &page, QString *log)
     NotebookServiceResult::Type r = NotebookServiceResult::Success;
     if (exists) {
         const QString now = contentHash(entry);
-        if (now == contentHash(page.title, text)) {
+        const QString wanted = notionHash(page.title, text);
+        if (now == wanted) {
             save(page.id, entry, edited);
+            return true;
+        }
+        if (wanted == base.value("hash").toString()) { // only edited on the phone
+            QVariantMap b = base;
+            b.insert("edited", edited);
+            m_settings.setValue("notionBase/" + page.id, b);
             return true;
         }
         const NotebookId folder = entry.parentNotebookId();
@@ -222,6 +272,8 @@ bool NotionStore::remove(const QString &pageId, QString *log)
 int NotionStore::apply(const NotionResult &result, QString *log)
 {
     int failed = 0;
+    for (int i = 0; i < result.sent.size(); ++i)
+        noteSent(result.sent.at(i), log);
     for (int i = 0; i < result.changed.size(); ++i)
         failed += !write(result.changed.at(i), log);
     for (int i = 0; i < result.trashed.size(); ++i)

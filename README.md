@@ -21,6 +21,7 @@ Confirmed on the phone:
 - TickTick tags arrive as a `#tag` line at the end of the entry's text.
 - Syncing in the background every 30 minutes while the app is closed. Open the app once after installing it.
 - Completing a task, editing its title or text, and deleting it on the phone reach TickTick. Deleted tasks land in TickTick's Trash. Sending changes back is off until you turn it on in the app.
+- Notion pages arrive as notes in Remember.
 
 Built, but not separately confirmed on the phone yet:
 
@@ -28,7 +29,7 @@ Built, but not separately confirmed on the phone yet:
 - Due dates and tags edited on the phone
 - Tasks deleted in TickTick disappearing from the phone
 - Asking for approval before many deletions at once
-- Notion pages arriving as notes in Remember (read-only: nothing is changed in Notion)
+- Notes edited on the phone changing the Notion page
 
 ## Setup
 
@@ -38,11 +39,11 @@ Built, but not separately confirmed on the phone yet:
 
 For Notion (optional, also works without TickTick):
 
-1. Create an internal connection at [app.notion.com/developers/connections](https://app.notion.com/developers/connections). In its Configuration tab, "Read content" is the only capability SyncBerry needs.
+1. Create an internal connection at [app.notion.com/developers/connections](https://app.notion.com/developers/connections). In its Configuration tab, allow "Read content", and also "Update content" if notes edited on the phone should change the page in Notion.
 2. Share the pages you want on the phone with it: in the Content access tab, or in the page's ••• menu under Connections. Subpages are included.
 3. Enter the connection's API token in SyncBerry and start a sync.
 
-Try it with a few unimportant tasks first, because this is an alpha that can change and delete tasks in your TickTick account.
+Try it with a few unimportant tasks first, because this is an alpha that can change and delete tasks in your TickTick account and change pages in Notion.
 
 ## More
 

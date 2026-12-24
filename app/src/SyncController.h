@@ -20,7 +20,7 @@
 #include <QString>
 #include <QStringList>
 
-// QML-facing controller: token setting, TickTick <-> Remember sync, Notion -> Remember, log.
+// QML-facing controller: token setting, TickTick and Notion <-> Remember sync, log.
 class SyncController : public QObject
 {
     Q_OBJECT
@@ -59,7 +59,7 @@ public:
     void abandon();
 
     bool writeBack() const;
-    int pending() const { return m_pending; }
+    int pending() const { return m_pending + m_pendingNotion; }
 
     // The first time this tries writing on throwaway TickTick tasks; the result
     // is kept, so turning write-back off and on again creates none.
@@ -138,8 +138,10 @@ private:
     QStringList m_missing; // "task id|project id", see RememberStore::missingTasks()
     int m_heldDeletes; // entries deleted in TickTick, waiting for approval
     int m_pending;
+    int m_pendingNotion; // edited notes waiting for approval
     int m_pendingBefore; // when the running sync started
     QTime m_started;
+    int m_approvedNotion;
     int m_approved; // changes the user approved for the running sync
     QTimer m_autoTimer;
 };

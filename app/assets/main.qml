@@ -57,7 +57,7 @@ NavigationPane {
             Container {
                 topPadding: 20; leftPadding: 20; rightPadding: 20; bottomPadding: 20
                 Label {
-                    text: sync.hasNotion ? "TickTick ↔ Remember, Notion → Remember" : "TickTick ↔ Remember"
+                    text: sync.hasNotion ? "TickTick ↔ Remember ↔ Notion" : "TickTick ↔ Remember"
                     multiline: true
                     textStyle.base: SystemDefaults.TextStyles.SubtitleText
                 }
@@ -80,7 +80,7 @@ NavigationPane {
                 Container {
                     visible: !sync.hasNotion
                     Label {
-                        text: qsTr("Notion notes (optional, read-only). Create an internal connection at app.notion.com/developers/connections with only \"Read content\", share your pages with it, and enter its API token:")
+                        text: qsTr("Notion notes (optional). Create an internal connection at app.notion.com/developers/connections, share your pages with it, and enter its API token. With only \"Read content\" allowed there, notes edited on the phone are not sent to Notion:")
                         multiline: true
                     }
                     TextField {
