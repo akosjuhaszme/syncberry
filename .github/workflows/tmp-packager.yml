@@ -1,0 +1,15 @@
+name: tmp-packager
+on: {push: {branches: [claude/project-thread-gi6n5v]}}
+jobs:
+  p:
+    runs-on: ubuntu-24.04
+    container: ghcr.io/xiazy/blackberry10-toolchain@sha256:60ce49510a37ed92368cca010bbaabf97b12d209b9fab179e8491b266bb2578f
+    steps:
+      - run: |
+          set +e
+          p=$(command -v blackberry-nativepackager); echo "@@ $p"; file $(readlink -f $p); head -c 3000 $(readlink -f $p)
+          echo "@@help"; blackberry-nativepackager -help-advanced 2>&1 | head -150
+          echo "@@env"; env | grep -iE "qnx|bb"; ls /opt/bbndk /opt/bbndk/host/linux/x86/usr/lib | head -60
+          echo "@@jar"; mkdir /tmp/j; cd /tmp/j; for j in /opt/bbndk/host/linux/x86/usr/lib/Bar*.jar /opt/bbndk/host/linux/x86/usr/lib/*ackager*.jar; do echo $j; python3 -c "import sys,zipfile; zipfile.ZipFile('$j').extractall('/tmp/j')"; done
+          grep -rl "Tablet OS" . ; grep -rl "BlackBerry 10" .; which javap
+          for c in $(grep -rl "Tablet OS" . | grep class$ | head -5); do echo "## $c"; strings -n 5 $c | grep -iE "tablet|blackberry|platform|10\." ; done
