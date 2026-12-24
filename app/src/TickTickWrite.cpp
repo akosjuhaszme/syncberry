@@ -40,6 +40,53 @@ static bool getTask(TtTransport *http, const QString &projectId, const QString &
     return false;
 }
 
+// How a task reads: "done", "404", "flag" (marked deleted), "empty", "open", or "HTTP <status>".
+static QString taskReading(TtTransport *http, const QString &projectId, const QString &taskId, QVariantMap *raw)
+{
+    QByteArray body;
+    QString error;
+    const int status = http->request("GET", taskPath(projectId, taskId), QByteArray(), &body, &error);
+    *raw = QVariantMap();
+    if (status == 404)
+        return "404";
+    if (!ok(status))
+        return QString("HTTP %1").arg(status);
+    if (body.trimmed().isEmpty() || body.trimmed() == "null" || body.trimmed() == "{}")
+        return "empty";
+    *raw = parseMap(body);
+    if (raw->value("id").toString() != taskId)
+        return QString::fromUtf8("más válasz");
+    if (raw->value("deleted").toInt() != 0 || raw->value("deleted").toString() == QLatin1String("true"))
+        return "flag";
+    return raw->value("status").toInt() != 0 ? "done" : "open";
+}
+
+static bool readsDeleted(const QString &reading, const QStringList &learned)
+{
+    return reading == QLatin1String("404") || reading == QLatin1String("flag") || learned.contains("gone:" + reading);
+}
+
+TtFate ttTaskFate(TtTransport *http, const QString &projectId, const QString &taskId,
+                  const QStringList &learned, const QStringList &otherProjects, QString *detail)
+{
+    QVariantMap raw;
+    *detail = taskReading(http, projectId, taskId, &raw);
+    if (*detail == QLatin1String("done"))
+        return TtFateCompleted;
+    if (!readsDeleted(*detail, learned))
+        return TtFateUnknown;
+    if (!raw.isEmpty() && raw.value("projectId").toString() != projectId)
+        return TtFateUnknown; // moved to a list that was not fetched
+    for (int i = 0; i < otherProjects.size(); ++i) {
+        const QString other = taskReading(http, otherProjects.at(i), taskId, &raw);
+        if (other != QLatin1String("404") && other != QLatin1String("flag") && other != QLatin1String("empty")) {
+            *detail = QString::fromUtf8("lehet, hogy lezárt listába került");
+            return TtFateUnknown;
+        }
+    }
+    return TtFateDeleted;
+}
+
 static bool isEmptyValue(const QVariant &v)
 {
     if (!v.isValid() || v.toString() == QLatin1String("0") || v.toString() == QLatin1String("false"))
@@ -213,10 +260,40 @@ static TtWriteResult createTask(TtTransport *http, const TtChange &c)
     return r;
 }
 
+static TtWriteResult removeTask(TtTransport *http, const TtChange &c)
+{
+    TtWriteResult r;
+    QVariantMap raw;
+    const QString reading = taskReading(http, c.projectId, c.taskId, &raw);
+    if (reading == QLatin1String("404") || reading == QLatin1String("flag")) {
+        r.removed = true;
+        return r;
+    }
+    if (raw.isEmpty()) {
+        r.message = QString::fromUtf8("a feladat nem olvasható (%1)").arg(reading);
+        return r;
+    }
+    const bool done = reading == QLatin1String("done");
+    if (c.expected.isEmpty() ? !done : (done || ttFingerprint(ttParseTask(raw)) != c.expected)) {
+        r.rejected = true;
+        r.message = QString::fromUtf8("közben változott a TickTickben, ezért nem törlöm");
+        return r;
+    }
+    QByteArray body;
+    QString error;
+    const int status = http->request("DELETE", taskPath(c.projectId, c.taskId), QByteArray(), &body, &error);
+    r.removed = ok(status);
+    if (!r.removed)
+        r.message = httpError("a TickTick nem törölte", status, error);
+    return r;
+}
+
 TtWriteResult ttWriteChange(TtTransport *http, const TtChange &c)
 {
     if (c.isNew())
         return createTask(http, c);
+    if (c.remove)
+        return removeTask(http, c);
 
     TtWriteResult r;
     QVariantMap raw;
@@ -302,12 +379,38 @@ static bool tryChange(TtTransport *http, TestTask *t, TtChange c, const char *na
 }
 
 // Only ever called with a task the self-test created.
-static void deleteTestTask(TtTransport *http, const TestTask &t, QStringList *log)
+static bool deleteTestTask(TtTransport *http, const TestTask &t, QStringList *log)
 {
     QByteArray body;
     QString error;
     const int status = http->request("DELETE", taskPath(t.projectId, t.id), QByteArray(), &body, &error);
-    step(log, "próbafeladat törlése", ok(status), httpError("töröld kézzel", status, error));
+    return step(log, "próbafeladat törlése", ok(status), httpError("töröld kézzel", status, error));
+}
+
+// Deletes an open throwaway task and learns how a deleted task reads.
+static void tryDelete(TtTransport *http, QStringList *works, QStringList *log)
+{
+    TestTask t;
+    bool complete = false;
+    if (!createTestTask(http, QVariantMap(), &t, &complete, log) || !deleteTestTask(http, t, log))
+        return;
+    QVariantMap raw;
+    const QString reading = taskReading(http, t.projectId, t.id, &raw);
+    bool good = reading == QLatin1String("404") || reading == QLatin1String("flag");
+    if (reading == QLatin1String("open") || reading == QLatin1String("empty")) {
+        // Still readable: it counts as deleted if its list no longer has it.
+        QByteArray body;
+        QString error;
+        const QString list = t.projectId.startsWith("inbox") ? QString("inbox") : t.projectId;
+        const int status = http->request("GET", "/project/" + QString::fromLatin1(QUrl::toPercentEncoding(list)) + "/data",
+                                         QByteArray(), &body, &error);
+        good = ok(status) && parseMap(body).contains("tasks") && !body.contains(t.id.toUtf8());
+        if (good)
+            *works << "gone:" + reading;
+    }
+    if (step(log, "törlés felismerése", good, QString::fromUtf8("a törölt feladat így olvasható: ") + reading))
+        *works << "delete";
+    *log << QString::fromUtf8("Írási próba, a törölt feladat jele: ") + reading;
 }
 
 QStringList ttWriteSelfTest(TtTransport *http, QStringList *log)
@@ -371,5 +474,6 @@ QStringList ttWriteSelfTest(TtTransport *http, QStringList *log)
             deleteTestTask(http, checklist, log);
         }
     }
+    tryDelete(http, &works, log);
     return works;
 }

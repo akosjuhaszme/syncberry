@@ -9,6 +9,7 @@
 
 #include <QList>
 #include <QMap>
+#include <QPair>
 #include <QtCore/QFutureWatcher>
 #include <QObject>
 #include <QSet>
@@ -60,6 +61,7 @@ private slots:
     void onProjectsReply();
     void onProjectDataReply();
     void onAutoSync();
+    void onMissingChecked();
     void onChangesSent();
     void onSelfTestDone();
 
@@ -67,6 +69,8 @@ private:
     void get(const QString &path, const char *slot);
     void fetchNextProject();
     void finish(bool ok);
+    void checkMissing();
+    void collectNewAndSend();
     void sendChanges();
     void setWritable(const QStringList &works);
     QStringList writable() const;
@@ -90,6 +94,9 @@ private:
     int m_errors;
     PhoneChanges m_changes;
     QMap<QString, bb::pim::notebook::NotebookId> m_folders; // synced task lists
+    QStringList m_closedProjects;
+    QStringList m_missing; // "task id|project id", see RememberStore::missingTasks()
+    int m_heldDeletes; // entries deleted in TickTick, waiting for approval
     int m_pending;
     int m_approved; // changes the user approved for the running sync
     QTimer m_autoTimer;

@@ -27,7 +27,7 @@ struct EntryData {
 struct PhoneChanges {
     QList<TtChange> toSend; // edited or ticked off in Remember, unchanged in TickTick
     int kept;               // edits that cannot be sent back, kept on the phone
-    int deleted;            // deleted in Remember, not brought back
+    int deleted;            // deleted in Remember, not to be deleted in TickTick
     int moved;
     PhoneChanges() : kept(0), deleted(0), moved(0) {}
 };
@@ -61,9 +61,18 @@ public:
     // exactly what SyncBerry wrote are deleted. Returns how many were deleted.
     int cleanLeftovers(const QList<TtTask> &tasks, const TtProject &project,
                        const bb::pim::notebook::NotebookId &taskFolder, QString *log);
-    // Tasks of the given lists that are no longer returned by TickTick
-    // (completed or deleted there) are marked completed in Remember.
-    int completeMissing(const QSet<QString> &fetchedProjects, const QSet<QString> &seenTasks);
+    // Tasks of the given lists that TickTick no longer lists although their entry
+    // is still open in Remember: "task id|project id". Tasks completed earlier
+    // whose entry was deleted on the phone are added to *changes instead.
+    QStringList missingTasks(const QSet<QString> &fetchedProjects, const QSet<QString> &seenTasks,
+                             PhoneChanges *changes);
+    void completeEntry(const QString &taskId);
+    // Deletes the entry of a task deleted in TickTick. An entry edited on the
+    // phone meanwhile is kept, one with attachments is only marked completed.
+    // True if the entry is gone.
+    bool deleteEntry(const QString &taskId, QString *log);
+    // False if Remember does not answer; its entries then only seem to be gone.
+    bool isReachable() const;
     // What TickTick accepted in the write test, see ttWriteSelfTest().
     void setWritable(const QStringList &works) { m_writable = works; }
     // Adds the tasks written into the given list's Remember folder on the phone.
@@ -79,7 +88,9 @@ public:
     // Call after the change (or its edit part) reached TickTick.
     void editSent(const TtChange &change, const QString &fingerprint);
     void completionSent(const QString &taskId);
-    // Lets the next sync recreate the entries deleted on the phone. Returns how many.
+    void forget(const QString &taskId);
+    // Lets the next sync recreate the entries deleted on the phone whose task is
+    // still in TickTick. Returns how many.
     int restoreDeleted();
     // Read-only: logs what the public API reveals about a tag the user put on
     // the entry titled "címkepróba".
@@ -96,7 +107,10 @@ private:
     QSet<QString> mappedEntryIds() const;
     QString entryBeingCreated(const TtTask &task) const;
     void link(const QString &taskId, const QString &entryId, const QString &projectId);
-    void unlink(const QString &taskId);
+    void unlink(const QString &taskId, bool unsure);
+    TtChange deletion(const QString &taskId, const QString &projectId, const QString &title) const;
+    // An entry that could be the one looked for, moved to any folder and edited.
+    bool hasLookalike(const QVariantMap &base) const;
     void saveCreated(const QString &taskId, const bb::pim::notebook::NotebookEntry &entry);
     QVariantMap base(const QString &taskId) const;
     void saveBase(const QString &taskId, const EntryData &phone, const QString &fingerprint);

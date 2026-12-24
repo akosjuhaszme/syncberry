@@ -12,6 +12,8 @@ using namespace bb::pim::notebook;
 
 static const char *kFolderPrefix = "TickTick: ";
 static const char *kCopySuffix = " (telefonos változat)";
+// Value of "hidden/<task id>" for a task to be deleted in TickTick; other values: leave it there.
+static const char *kDelete = "delete";
 
 RememberStore::RememberStore(NotebookService *service)
     : m_service(service)
@@ -229,9 +231,12 @@ void RememberStore::saveCreated(const QString &taskId, const NotebookEntry &entr
     m_settings.setValue("base/" + taskId, m);
 }
 
-// Keeps the list, so that completeMissing() can still forget the task.
-void RememberStore::unlink(const QString &taskId)
+// Keeps the list, so that missingTasks() can still forget the task.
+// unsure: the entry may not have been deleted by the user.
+void RememberStore::unlink(const QString &taskId, bool unsure)
 {
+    if (unsure)
+        m_settings.setValue("unsure/" + taskId, true);
     const QString project = m_settings.value("entry/" + taskId).toString().section('|', 1);
     m_settings.setValue("entry/" + taskId, "|" + project);
 }
@@ -244,7 +249,8 @@ void RememberStore::link(const QString &taskId, const QString &entryId, const QS
     m_settings.endGroup();
     for (int i = 0; i < keys.size(); ++i)
         if (keys.at(i) != taskId && m_settings.value("entry/" + keys.at(i)).toString().section('|', 0, 0) == entryId)
-            unlink(keys.at(i));
+            unlink(keys.at(i), true);
+    m_settings.remove("unsure/" + taskId);
     m_settings.setValue("entry/" + taskId, entryId + "|" + projectId);
 }
 
@@ -272,11 +278,11 @@ void RememberStore::unlinkReused(QString *log)
             continue;
         const NotebookEntry e = m_service->notebookEntry(NotebookEntryId(id));
         if (!e.isValid() || m_settings.contains("hidden/" + keys.at(i))) {
-            unlink(keys.at(i)); // the id is free, any other entry may get it during this sync
+            unlink(keys.at(i), false); // the id is free, any other entry may get it during this sync
             continue;
         }
         if (used.contains(id) || isOtherEntry(e, base(keys.at(i)))) {
-            unlink(keys.at(i));
+            unlink(keys.at(i), true);
             *log += QString::fromUtf8("Másik TickTick-feladathoz tartozó bejegyzés, leválasztva: %1\n").arg(e.title());
         } else {
             used.insert(id);
@@ -288,7 +294,7 @@ void RememberStore::unlinkReused(QString *log)
 NotebookEntry RememberStore::findMoved(const QVariantMap &base)
 {
     const EntryData wanted = dataOf(base);
-    if (wanted.title.simplified().isEmpty())
+    if (wanted.title.simplified().isEmpty() && wanted.text.simplified().isEmpty())
         return NotebookEntry();
     const QSet<QString> mapped = mappedEntryIds();
     QList<NotebookId> folders;
@@ -421,8 +427,9 @@ bool RememberStore::upsert(const TtTask &task, const TtProject &project,
         m_settings.setValue("timeZone", task.timeZone);
     const QStringList stored = m_settings.value(key).toString().split('|');
 
-    if (m_settings.contains("hidden/" + task.id))
-        return true; // deleted on the phone
+    const QString hiddenKey = "hidden/" + task.id;
+    if (m_settings.contains(hiddenKey) && m_settings.value(hiddenKey).toString() != QLatin1String(kDelete))
+        return true; // deleted on the phone only
 
     NotebookEntry entry;
     if (stored.size() == 2)
@@ -430,13 +437,27 @@ bool RememberStore::upsert(const TtTask &task, const TtProject &project,
     QVariantMap known = base(task.id);
     if (stored.size() == 2 && !entry.isValid() && !known.isEmpty()) {
         entry = findMoved(known);
-        if (!entry.isValid()) {
-            m_settings.setValue("hidden/" + task.id, true);
-            unlink(task.id);
+        if (entry.isValid()) {
+            m_settings.remove(hiddenKey);
+            link(task.id, entry.id().toString(), project.id);
+        } else if (hasLookalike(known)) {
+            m_settings.setValue(hiddenKey, true);
+            unlink(task.id, false);
             ++changes->deleted;
+            *log += QString::fromUtf8("Hasonló bejegyzés van a telefonon, ezért a TickTickben megmarad: %1\n").arg(task.title);
             return true;
+        } else if (known.value("tt").toString() == ttFingerprint(task)) {
+            m_settings.setValue(hiddenKey, QString(kDelete));
+            TtChange c = deletion(task.id, task.projectId, task.title);
+            c.expected = known.value("tt").toString();
+            c.ask = c.ask || task.repeating;
+            changes->toSend << c;
+            return true;
+        } else {
+            *log += QString::fromUtf8("A telefonon törölted, de közben változott a TickTickben, ezért visszahoztam: %1\n").arg(task.title);
+            forget(task.id);
+            known.clear();
         }
-        link(task.id, entry.id().toString(), project.id);
     }
     if (entry.isValid() && !known.isEmpty() && !known.contains("v")) {
         // An entry nobody touched since 0.2.0 must not look edited just because the text is read differently.
@@ -620,32 +641,122 @@ int RememberStore::cleanLeftovers(const QList<TtTask> &tasks, const TtProject &p
     return deleted;
 }
 
-int RememberStore::completeMissing(const QSet<QString> &fetchedProjects, const QSet<QString> &seenTasks)
+TtChange RememberStore::deletion(const QString &taskId, const QString &projectId, const QString &title) const
 {
-    int count = 0;
+    const QVariantMap b = base(taskId);
+    TtChange c;
+    c.taskId = taskId;
+    c.projectId = projectId;
+    c.label = title.simplified().isEmpty() ? QString::fromUtf8("(cím nélkül)") : title;
+    c.remove = true;
+    c.ask = m_settings.contains("unsure/" + taskId)
+        || (b.value("title").toString().simplified().isEmpty() && b.value("text").toString().simplified().isEmpty());
+    return c;
+}
+
+bool RememberStore::hasLookalike(const QVariantMap &base) const
+{
+    const QString title = base.value("title").toString().simplified();
+    const QString text = base.value("text").toString().simplified();
+    const QSet<QString> mapped = mappedEntryIds();
+    const QList<Notebook> books = m_service->notebooks();
+    for (int k = 0; k < books.size(); ++k) {
+        NotebookEntryFilter f;
+        f.setParentNotebookId(books.at(k).id());
+        const QList<NotebookEntry> entries = m_service->notebookEntries(f);
+        for (int i = 0; i < entries.size(); ++i) {
+            if (mapped.contains(entries.at(i).id().toString()))
+                continue;
+            const NotebookEntry e = m_service->notebookEntry(entries.at(i).id());
+            if (e.isValid() && ((!title.isEmpty() && e.title().simplified() == title)
+                                || (!text.isEmpty() && entryPlainText(e).simplified() == text)))
+                return true;
+        }
+    }
+    return false;
+}
+
+bool RememberStore::isReachable() const
+{
+    return !m_service->notebooks().isEmpty() && notesFolder().isValid();
+}
+
+void RememberStore::forget(const QString &taskId)
+{
+    static const char *const groups[] = { "entry/", "base/", "hidden/", "unsure/" };
+    for (size_t i = 0; i < sizeof groups / sizeof groups[0]; ++i)
+        m_settings.remove(groups[i] + taskId);
+}
+
+QStringList RememberStore::missingTasks(const QSet<QString> &fetchedProjects, const QSet<QString> &seenTasks,
+                                        PhoneChanges *changes)
+{
+    QStringList out;
     m_settings.beginGroup("entry");
     const QStringList keys = m_settings.childKeys();
     m_settings.endGroup();
     for (int i = 0; i < keys.size(); ++i) {
-        if (seenTasks.contains(keys.at(i)))
+        const QString &id = keys.at(i);
+        if (seenTasks.contains(id))
             continue;
-        const QStringList v = m_settings.value("entry/" + keys.at(i)).toString().split('|');
+        const QStringList v = m_settings.value("entry/" + id).toString().split('|');
         if (v.size() != 2 || !fetchedProjects.contains(v.at(1)))
             continue;
-        const NotebookEntry e = m_service->notebookEntry(NotebookEntryId(v.at(0)));
-        if (!e.isValid()) {
-            m_settings.remove("entry/" + keys.at(i));
-            m_settings.remove("base/" + keys.at(i));
-            m_settings.remove("hidden/" + keys.at(i));
+        if (m_settings.contains("hidden/" + id)) {
+            forget(id); // gone on both sides, or completed in TickTick after it was deleted here
             continue;
         }
-        if (e.status() == NotebookEntryStatus::NotCompleted) {
-            m_service->setNotebookEntryStatus(e.id(), NotebookEntryStatus::Completed);
-            ++count;
+        const QVariantMap known = base(id);
+        const bool done = known.value("completed").toBool() || known.value("tt").toString() == QLatin1String("done");
+        NotebookEntry e = m_service->notebookEntry(NotebookEntryId(v.at(0)));
+        if (!e.isValid() && !known.isEmpty()) {
+            e = findMoved(known);
+            if (e.isValid())
+                link(id, e.id().toString(), v.at(1));
         }
-        completionSent(keys.at(i));
+        if (e.isValid()) {
+            if (e.status() != NotebookEntryStatus::Completed && !done)
+                out << id + "|" + v.at(1);
+            else
+                completionSent(id);
+        } else if (done && !hasLookalike(known)) {
+            changes->toSend << deletion(id, v.at(1), known.value("title").toString());
+        } else {
+            forget(id);
+        }
     }
-    return count;
+    return out;
+}
+
+void RememberStore::completeEntry(const QString &taskId)
+{
+    const NotebookEntry e = m_service->notebookEntry(
+        NotebookEntryId(m_settings.value("entry/" + taskId).toString().section('|', 0, 0)));
+    if (e.isValid() && e.status() == NotebookEntryStatus::NotCompleted)
+        m_service->setNotebookEntryStatus(e.id(), NotebookEntryStatus::Completed);
+    completionSent(taskId);
+}
+
+bool RememberStore::deleteEntry(const QString &taskId, QString *log)
+{
+    const NotebookEntry e = m_service->notebookEntry(
+        NotebookEntryId(m_settings.value("entry/" + taskId).toString().section('|', 0, 0)));
+    if (e.isValid() && !sameContent(dataOf(e), dataOf(base(taskId)))) {
+        *log += QString::fromUtf8("A TickTickben törölted, de a telefonon közben átírtad, ezért itt megmarad: %1\n").arg(e.title());
+        forget(taskId);
+        return false;
+    }
+    if (e.isValid() && !e.attachments().isEmpty()) {
+        *log += QString::fromUtf8("A TickTickben törölted, de csatolmánya van a telefonon, ezért csak késznek jelöltem: %1\n").arg(e.title());
+        completeEntry(taskId);
+        return false;
+    }
+    const QString title = e.title();
+    if (e.isValid() && !removeEntry(e.id(), log))
+        return false;
+    *log += QString::fromUtf8("A TickTickben törölted, a telefonról is töröltem: %1\n").arg(title);
+    forget(taskId);
+    return true;
 }
 
 void RememberStore::collectNew(const QString &projectId, const NotebookId &folder, PhoneChanges *changes, QString *log) const
@@ -755,11 +866,8 @@ int RememberStore::restoreDeleted()
     m_settings.beginGroup("hidden");
     const QStringList ids = m_settings.childKeys();
     m_settings.endGroup();
-    for (int i = 0; i < ids.size(); ++i) {
-        m_settings.remove("hidden/" + ids.at(i));
-        m_settings.remove("base/" + ids.at(i));
-        m_settings.remove("entry/" + ids.at(i));
-    }
+    for (int i = 0; i < ids.size(); ++i)
+        forget(ids.at(i));
     return ids.size();
 }
 
