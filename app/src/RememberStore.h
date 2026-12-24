@@ -66,7 +66,7 @@ public:
     // Call only once every list was synced: until then an entry the user moved
     // from another list would look new.
     void collectNew(const QString &projectId, const bb::pim::notebook::NotebookId &folder,
-                    PhoneChanges *changes) const;
+                    PhoneChanges *changes, QString *log) const;
     // Call right before sending. If the reply gets lost, the next sync links the
     // new TickTick task to the entry instead of creating either of them again.
     void aboutToCreate(const TtChange &change);

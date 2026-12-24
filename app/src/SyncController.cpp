@@ -25,7 +25,7 @@ static TlsHttpResult runRequest(const char *method, const QString &path, const Q
     std::vector<std::string> headers;
     headers.push_back("Authorization: Bearer " + std::string(token.constData(), token.size()));
     headers.push_back("Accept: application/json");
-    headers.push_back("User-Agent: SyncBerry/0.2.2 (BlackBerry 10)");
+    headers.push_back("User-Agent: SyncBerry/0.2.3 (BlackBerry 10)");
     return tlsHttpRequest(method, kApiHost, std::string((QString::fromLatin1(kApiBase) + path).toUtf8().constData()),
                           headers, std::string(json.constData(), json.size()), kCaFile, 30000);
 }
@@ -97,6 +97,7 @@ SyncController::SyncController(QObject *parent)
     else if (!QFile::exists(QString::fromLatin1(kCaFile)))
         append(QString::fromUtf8("Hiba: hiányzik a tanúsítványfájl."));
 
+    append("SyncBerry 0.2.3");
     append(hasToken() ? "Token beállítva. Nyomd meg a Szinkron gombot."
                       : "Add meg a TickTick API tokent (TickTick web: Beállítások > Fiók > API Token).");
 
@@ -353,9 +354,13 @@ void SyncController::fetchNextProject()
             append("TickTick típusok: " + kinds.join(", "));
         if (m_changes.deleted)
             append(QString::fromUtf8("%1 bejegyzést a telefonon töröltél: nem hozom vissza, a TickTickben megmarad.").arg(m_changes.deleted));
-        if (m_errors == 0 && writable().contains("create"))
+        if (m_errors == 0 && writable().contains("create")) {
+            QString log;
             for (QMap<QString, NotebookId>::const_iterator it = m_folders.constBegin(); it != m_folders.constEnd(); ++it)
-                m_store.collectNew(it.key(), it.value(), &m_changes);
+                m_store.collectNew(it.key(), it.value(), &m_changes, &log);
+            if (!log.isEmpty())
+                append(log.trimmed());
+        }
         sendChanges();
         return;
     }
@@ -485,7 +490,8 @@ void SyncController::onChangesSent()
         const TtWriteResult &r = results.at(i);
         if (!r.createdId.isEmpty()) {
             m_store.created(c, r.createdId, r.fingerprint);
-            append(QString::fromUtf8("Új feladat a TickTickben: ") + c.label);
+            append(QString::fromUtf8("Új feladat a TickTickben (szöveg: %1 karakter, címke: %2): %3")
+                       .arg(c.text.size()).arg(c.tags.size()).arg(c.label));
         } else if (r.rejected) {
             m_store.createRejected(c);
         }
