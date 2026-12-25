@@ -2,6 +2,6 @@
 #ifndef VERSION_H
 #define VERSION_H
 
-#define SYNCBERRY_VERSION "0.7.2" // keep in step with bar-descriptor.xml
+#define SYNCBERRY_VERSION "0.7.3" // keep in step with bar-descriptor.xml
 
 #endif

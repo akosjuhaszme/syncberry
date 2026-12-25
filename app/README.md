@@ -1,4 +1,4 @@
-# SyncBerry (v0.7.2): how the sync behaves
+# SyncBerry (v0.7.3): how the sync behaves
 
 TickTick ↔ BlackBerry 10 Remember, and Notion ↔ Remember. Native Cascades app.
 
@@ -14,7 +14,7 @@ TickTick ↔ BlackBerry 10 Remember, and Notion ↔ Remember. Native Cascades ap
 - **Background sync:** every 30 minutes by default, also while the app is closed (15, 30, 60 minutes or off). A system timer starts `syncberry-headless`, which quits after one sync. Open the app once after an install, because that registers the timer. Changes waiting for approval cause a notification; the background program never approves them.
 - **Approval:** the app lists the title of every entry that waits for your approval and what would happen to it. "also in Notion" means that a note from Notion has the same title.
 - **Deleted lists:** if a whole TickTick list is gone, its entries are deleted from the phone only after your approval.
-- **Interrupted syncs:** the phone may pause or close the app in the middle of a sync. The next sync logs where the previous one stopped and does the work again.
+- **Interrupted syncs:** the phone may pause or close the app in the middle of a sync. A paused background sync starts again as soon as the phone lets it run, usually when the next one is due. The next sync logs where a closed one stopped and does the work again.
 - **Errors:** a connection that is not made within 15 seconds is given up. Reading is repeated once if TickTick's server answers with a temporary error (HTTP 5xx). Writing is never repeated blindly.
 - **Keys:** R sync now, T top, B bottom. The Active Frame shows the last sync and how many changes wait for your approval (never their titles).
 - **Log:** `log.txt` in the app's own folder on the phone, written by both programs.
