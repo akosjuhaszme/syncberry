@@ -2,7 +2,7 @@
 <qnx xmlns="http://www.qnx.com/schemas/application/1.0">
     <id>com.github.akosjuhaszme.syncberry</id>
     <name>SyncBerry</name>
-    <versionNumber>0.7.1</versionNumber>
+    <versionNumber>0.7.2</versionNumber>
     <!-- Without this the packager silently drops entryPoint and invoke-target. -->
     <platformVersion>10.3.0</platformVersion>
     <buildId>1</buildId>

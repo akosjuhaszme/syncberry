@@ -22,6 +22,12 @@ NavigationPane {
 
     Page {
         titleBar: TitleBar { title: "SyncBerry" }
+        // The letters of the phone's own apps. They do not fire while a text field has focus.
+        shortcuts: [
+            Shortcut { key: "r"; onTriggered: if ((sync.hasToken || sync.hasNotion) && !sync.busy) sync.syncNow() },
+            Shortcut { key: "t"; onTriggered: scroller.scrollToPoint(0, 0, ScrollAnimation.Smooth) },
+            Shortcut { key: "b"; onTriggered: scroller.scrollToPoint(0, 100000, ScrollAnimation.Smooth) }
+        ]
         actions: [
             ActionItem {
                 title: qsTr("Sync")
@@ -54,6 +60,7 @@ NavigationPane {
             }
         ]
         ScrollView {
+            id: scroller
             Container {
                 topPadding: 20; leftPadding: 20; rightPadding: 20; bottomPadding: 20
                 Label {
