@@ -2,10 +2,10 @@
 <qnx xmlns="http://www.qnx.com/schemas/application/1.0">
     <id>com.github.akosjuhaszme.syncberry</id>
     <name>SyncBerry</name>
-    <versionNumber>0.7.3</versionNumber>
+    <versionNumber>0.7.4</versionNumber>
     <!-- Without this the packager silently drops entryPoint and invoke-target. -->
     <platformVersion>10.3.0</platformVersion>
-    <buildId>2</buildId>
+    <buildId>1</buildId>
     <description>Syncs TickTick tasks and notes, and Notion pages, with Remember, the task and note app built into BlackBerry 10. Alpha version. Requires a rooted phone with Development Mode. Unofficial: not affiliated with TickTick or Notion.</description>
     <author>akosjuhaszme</author>
     <initialWindow>

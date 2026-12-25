@@ -654,7 +654,7 @@ void SyncController::onProjectsReply()
     }
     bb::data::JsonDataAccess json;
     const QVariant v = json.loadFromBuffer(body);
-    if (json.hasError()) {
+    if (json.hasError() || v.type() == QVariant::Map) { // an error message instead of the lists
         append("Invalid JSON in the lists.");
         finish(false);
         return;

@@ -495,7 +495,11 @@ bool RememberStore::upsert(const TtTask &task, const TtProject &project,
                     *log += QString::fromUtf8("Stays on the phone only (%1): %2\n").arg(refused.join(", "), phone.title);
                 }
             }
-            c.complete = ticked && !task.completed;
+            c.complete = ticked && !task.completed && !task.repeating;
+            if (ticked && !task.completed && task.repeating) {
+                ++changes->kept;
+                *log += QString::fromUtf8("Repeating task, complete it in TickTick: %1\n").arg(task.title);
+            }
             if (c.isEdit() || c.complete) {
                 c.taskId = task.id;
                 c.projectId = task.projectId;

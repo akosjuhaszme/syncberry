@@ -22,7 +22,7 @@ target_include_directories(mbedtls_bundled PUBLIC "${MBEDTLS_DIR}/include" PRIVA
 
 # Shared by the app and its background program.
 qt4_wrap_cpp(CORE_MOC src/SyncController.h)
-add_library(synccore STATIC src/SyncController.cpp src/RememberStore.cpp src/TickTickParse.cpp src/TickTickWrite.cpp src/NotionParse.cpp src/NotionEdit.cpp src/NotionFetch.cpp src/NotionStore.cpp src/TlsHttp.cpp src/SyncLock.cpp ${CORE_MOC})
+add_library(synccore STATIC src/SyncController.cpp src/RememberStore.cpp src/TickTickParse.cpp src/TickTickWrite.cpp src/NotionParse.cpp src/NotionEdit.cpp src/NotionFetch.cpp src/NotionStore.cpp src/TlsHttp.cpp src/HttpParse.cpp src/SyncLock.cpp ${CORE_MOC})
 target_include_directories(synccore PUBLIC src)
 target_link_libraries(synccore PUBLIC mbedtls_bundled)
 
