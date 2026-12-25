@@ -1,4 +1,4 @@
-# SyncBerry (v0.7.1): how the sync behaves
+# SyncBerry (v0.7.2): how the sync behaves
 
 TickTick ↔ BlackBerry 10 Remember, and Notion ↔ Remember. Native Cascades app.
 
@@ -16,6 +16,7 @@ TickTick ↔ BlackBerry 10 Remember, and Notion ↔ Remember. Native Cascades ap
 - **Deleted lists:** if a whole TickTick list is gone, its entries are deleted from the phone only after your approval.
 - **Interrupted syncs:** the phone may pause or close the app in the middle of a sync. The next sync logs where the previous one stopped and does the work again.
 - **Errors:** a connection that is not made within 15 seconds is given up. Reading is repeated once if TickTick's server answers with a temporary error (HTTP 5xx). Writing is never repeated blindly.
+- **Keys:** R sync now, T top, B bottom. The Active Frame shows the last sync and how many changes wait for your approval (never their titles).
 - **Log:** `log.txt` in the app's own folder on the phone, written by both programs.
 
 Build: `.github/workflows/remembersync.yml`. bb10-build compiles, and the BlackBerry 10.3.1 SDK makes the package, because bb10-build's packager leaves out the background program.
