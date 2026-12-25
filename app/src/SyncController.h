@@ -59,6 +59,9 @@ public:
     void syncInBackground();
     // Call before leaving in the middle of a sync.
     void abandon();
+    // The phone had stopped this process (seconds). A running sync is started again,
+    // because its connections are dead and what it loaded may be out of date.
+    void resumed(int ranFor, int pausedFor);
 
     bool writeBack() const;
     QString pendingList() const;
@@ -91,6 +94,7 @@ signals:
     void backgroundDone();
 
 private slots:
+    void startAgain();
     void onProjectsReply();
     void onProjectDataReply();
     void onAutoSync();
@@ -145,6 +149,7 @@ private:
     QSet<QString> m_goneLists;     // lists with entries on the phone that TickTick no longer has
     QStringList m_waiting;         // changes waiting for approval, for the user
     bool m_decided;                // whether this sync got as far as deciding about them
+    bool m_paused;
     QDateTime m_startedAt;
     QString m_step;
     QStringList m_heldDeletes; // entries deleted in TickTick, waiting for approval

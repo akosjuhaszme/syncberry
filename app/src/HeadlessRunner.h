@@ -4,6 +4,7 @@
 
 #include "SyncController.h"
 
+#include <QDateTime>
 #include <QObject>
 
 // Runs one sync without any window, then quits.
@@ -17,10 +18,13 @@ private slots:
     void start();
     void onApprovalNeeded(int changes);
     void onDone();
-    void onTooLong();
+    void onTick();
 
 private:
     SyncController m_sync;
+    QDateTime m_lastTick;
+    int m_ran;    // seconds, without pauses
+    int m_pauses;
 };
 
 #endif

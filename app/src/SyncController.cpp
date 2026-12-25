@@ -151,6 +151,7 @@ SyncController::SyncController(Mode mode, QObject *parent)
       m_written(0),
       m_errors(0),
       m_decided(false),
+      m_paused(false),
       m_pending(0),
       m_pendingNotion(0),
       m_pendingBefore(0),
@@ -248,10 +249,10 @@ void SyncController::abandon()
 }
 
 // Notes what the sync is doing, so that the next one can tell where this one ended.
-// False if this process was paused for so long that another sync has started.
+// False if this process was paused, so that what it has loaded may be out of date.
 bool SyncController::step(const QString &name)
 {
-    if (!syncLockRefresh(dataFile("sync.lock").constData()))
+    if (!syncLockRefresh(dataFile("sync.lock").constData()) || m_paused)
         return false;
     m_step = name;
     QFile file(QFile::decodeName(dataFile("running")));
@@ -260,10 +261,38 @@ bool SyncController::step(const QString &name)
     return true;
 }
 
+void SyncController::resumed(int ranFor, int pausedFor)
+{
+    if (!m_busy)
+        return;
+    append(QString("The phone paused this sync after %1 s for %2 minutes at: %3.")
+               .arg(ranFor).arg(pausedFor / 60).arg(m_step));
+    m_paused = true;
+}
+
+void SyncController::startAgain()
+{
+    syncNow();
+    if (!m_busy)
+        emit backgroundDone();
+}
+
 void SyncController::overtaken()
 {
-    append("The phone had paused this sync, and another one has run since.");
     tlsHttpClose();
+    // The start of the timer that ended the pause went to this process, so do its sync now.
+    const bool again = m_paused && syncLockRefresh(dataFile("sync.lock").constData());
+    m_paused = false;
+    if (again) {
+        append("Starting the sync again.");
+        m_settings.setValue("lastWake", QDateTime::currentDateTime().toString("yyyy.MM.dd hh:mm"));
+        QFile::remove(QFile::decodeName(dataFile("running"))); // already in the log
+        unlock();
+        m_busy = false;
+        QTimer::singleShot(3000, this, SLOT(startAgain())); // the phone may still be connecting
+        return;
+    }
+    append("The phone had paused this sync, and another one has run since.");
     m_approved = m_approvedNotion = 0;
     m_settings.sync();
     m_busy = false;
@@ -942,6 +971,10 @@ void SyncController::onChangesSent()
 
 void SyncController::finish(bool ok)
 {
+    if (m_paused) {
+        overtaken();
+        return;
+    }
     m_tickTickOk = ok;
     if (!hasNotion()) {
         done(ok);
