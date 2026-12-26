@@ -1,0 +1,59 @@
+name: Publish to barinstaller.online
+
+# Started by hand, with the run id of a main build that already worked on a phone.
+# Never publishes on its own.
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Run id of the phone-tested main build
+        required: true
+      changelog:
+        description: What is new, in English (up to 1500 characters)
+        required: true
+      dry_run:
+        description: Only check, publish nothing
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency: publish-catalog
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN_ID: ${{ inputs.run_id }}
+      CHANGELOG: ${{ inputs.changelog }}
+      DRY_RUN: ${{ inputs.dry_run }}
+    steps:
+      - name: Check the build
+        run: |
+          case "$RUN_ID" in ''|*[!0-9]*) echo "run_id must be a number"; exit 1;; esac
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" \
+            -q '[.head_branch, .event, .conclusion, .path] | join(" ")' | tee run.txt
+          grep -qxE 'main (push|workflow_dispatch) success .github/workflows/remembersync.yml' run.txt || {
+            echo "Not a successful main build of remembersync.yml"; exit 1; }
+      - name: Get the package
+        run: gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -n remembersync-dev-bar -D package
+      # The script gets the token, so only the version that was read on 2026-12-26 may run.
+      - name: Get the upload script
+        run: |
+          curl -fsS --retry 3 -o publish.sh https://barinstaller.online/assets/barinstaller-publish.sh
+          echo "4c336c85d22cd954042739af828e44d8ef458f8a99c2d2d21d4341bccbfb68d8  publish.sh" | sha256sum -c
+      - name: Publish
+        env:
+          BI_TOKEN: ${{ secrets.BI_TOKEN }}
+        run: |
+          mapfile -t bars < <(find package -name '*.bar')
+          [ "${#bars[@]}" = 1 ] || { echo "Expected one .bar, found ${#bars[@]}"; exit 1; }
+          printf '%s\n' "$CHANGELOG" > changes.txt
+          extra=(); [ "$DRY_RUN" = false ] || extra=(--dry-run)
+          sh publish.sh --bar "${bars[0]}" --package com.github.akosjuhaszme.syncberry \
+            --changelog-file changes.txt --wait "${extra[@]}"
