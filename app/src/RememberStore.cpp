@@ -137,8 +137,8 @@ QSet<QString> RememberStore::mappedEntryIds() const
 {
     QSet<QString> ids;
     QSettings s;
-    static const char *const groups[] = { "entry", "notionEntry" }; // see NotionStore
-    for (int g = 0; g < 2; ++g) {
+    static const char *const groups[] = { "entry", "notionEntry", "icEntry" }; // see NotionStore, IcloudStore
+    for (int g = 0; g < 3; ++g) {
         s.beginGroup(groups[g]);
         const QStringList keys = s.childKeys();
         for (int i = 0; i < keys.size(); ++i)

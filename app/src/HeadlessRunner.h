@@ -17,6 +17,7 @@ public:
 private slots:
     void start();
     void onApprovalNeeded(int changes);
+    void onSignInNeeded();
     void onDone();
     void onTick();
 

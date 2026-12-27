@@ -82,6 +82,7 @@ bool httpParseResponse(const std::string &raw, TlsHttpResult *r)
         return false;
     }
     r->status = atoi(head.c_str() + sp + 1);
+    r->head = head;
     for (size_t pos = head.find("\r\n"); pos != std::string::npos; pos = head.find("\r\n", pos + 2))
         if (iequalsPrefix(head.substr(pos + 2, 12), "retry-after:"))
             r->retryAfter = atoi(head.c_str() + pos + 14);

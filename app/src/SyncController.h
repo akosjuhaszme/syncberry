@@ -2,6 +2,7 @@
 #ifndef SYNCCONTROLLER_H
 #define SYNCCONTROLLER_H
 
+#include "IcloudStore.h"
 #include "NotionStore.h"
 #include "RememberStore.h"
 #include "TickTickParse.h"
@@ -21,12 +22,19 @@
 #include <QString>
 #include <QStringList>
 
-// QML-facing controller: token setting, TickTick and Notion <-> Remember sync, log.
+// QML-facing controller: accounts, TickTick and Notion <-> Remember sync, iCloud -> Remember, log.
 class SyncController : public QObject
 {
     Q_OBJECT
     Q_PROPERTY(bool hasToken READ hasToken NOTIFY tokenChanged)
     Q_PROPERTY(bool hasNotion READ hasNotion NOTIFY tokenChanged)
+    Q_PROPERTY(bool connected READ connected NOTIFY tokenChanged) // anything to sync with
+    Q_PROPERTY(bool hasIcloud READ hasIcloud NOTIFY tokenChanged)
+    // "" (not used), "code" (waiting for Apple's code), "ok" or "ended" (sign in again)
+    Q_PROPERTY(QString icloud READ icloud NOTIFY tokenChanged)
+    Q_PROPERTY(QString icloudAccount READ icloudAccount NOTIFY tokenChanged)
+    Q_PROPERTY(QString icloudMessage READ icloudMessage NOTIFY tokenChanged)
+    Q_PROPERTY(bool icloudNotes READ icloudNotes NOTIFY tokenChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     Q_PROPERTY(QString log READ log NOTIFY logChanged)
     Q_PROPERTY(QString lastSync READ lastSync NOTIFY busyChanged)
@@ -50,6 +58,12 @@ public:
 
     bool hasToken() const;
     bool hasNotion() const;
+    bool hasIcloud() const { return icloud() == "ok"; }
+    bool connected() const { return hasToken() || hasNotion() || hasIcloud(); }
+    QString icloud() const;
+    QString icloudAccount() const;
+    QString icloudMessage() const { return m_icloudMessage; }
+    bool icloudNotes() const;
     bool busy() const { return m_busy; }
     QString log() const; // newest line first
     QString lastSync() const;
@@ -77,6 +91,12 @@ public:
     Q_INVOKABLE void clearToken();
     Q_INVOKABLE void setNotionToken(const QString &token);
     Q_INVOKABLE void clearNotionToken();
+    // The password is only kept in memory until the sign-in is complete.
+    Q_INVOKABLE void icloudSignIn(const QString &account, const QString &password);
+    Q_INVOKABLE void icloudSubmitCode(const QString &code);
+    Q_INVOKABLE void icloudSendSms();
+    Q_INVOKABLE void icloudSignOut();
+    Q_INVOKABLE void setIcloudNotes(bool on);
     Q_INVOKABLE void copyLog();
 
 public slots:
@@ -91,6 +111,7 @@ signals:
     void logChanged();
     void writeBackChanged();
     void approvalNeeded(int changes);
+    void signInNeeded();
     void backgroundDone();
 
 private slots:
@@ -102,11 +123,16 @@ private slots:
     void onChangesSent();
     void onSelfTestDone();
     void onNotionFetched();
+    void onIcloudSignIn();
+    void onIcloudFetched();
 
 private:
     void get(const QString &path, const char *slot);
     void fetchNextProject();
     void finish(bool ok); // the TickTick part is done, Notion is next
+    void syncIcloud(bool ok); // the last part
+    void startIcloudSignIn(int step, const QString &code);
+    void endIcloudSignIn();
     void done(bool ok);
     bool step(const QString &name);
     void overtaken();
@@ -129,7 +155,12 @@ private:
     bb::pim::notebook::NotebookService *m_service;
     RememberStore m_store;
     NotionStore m_notion;
+    IcloudStore m_icloud;
     bool m_tickTickOk;
+    bool m_othersOk; // TickTick and Notion
+    QString m_icloudMessage;
+    QString m_icloudPassword; // only during the sign-in
+    QVariantMap m_icloudSignIn; // the unfinished session
     QSettings m_settings;
     bool m_busy;
     QStringList m_log; // oldest line first

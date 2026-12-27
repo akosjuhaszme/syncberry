@@ -6,5 +6,5 @@
 - JSON: `bb::data::JsonDataAccess` (lib bbdata). Remember database: `bb::pim::notebook::NotebookService` (lib bbpim).
 - Every new .cpp must be added to `app/CMakeLists.txt`; every new QObject header to `qt4_wrap_cpp`.
 - QML files only in `app/assets/`, loaded with `asset:///`.
-- UI text is Hungarian. Source files are UTF-8 (main.cpp sets the UTF-8 codec for C strings).
+- UI text is English. Source files are UTF-8 (main.cpp sets the UTF-8 codec for C strings).
 - Keep changes small and limited to the issue. Do not touch `.github/` unless asked.
