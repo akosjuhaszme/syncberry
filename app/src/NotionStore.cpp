@@ -46,8 +46,8 @@ bool NotionStore::isOurs(const NotebookEntry &entry, const QVariantMap &base) co
 QSet<QString> NotionStore::linkedEntries() const
 {
     QSet<QString> ids;
-    static const char *const groups[] = { "entry", "notionEntry" };
-    for (int g = 0; g < 2; ++g) {
+    static const char *const groups[] = { "entry", "notionEntry", "icEntry" };
+    for (int g = 0; g < 3; ++g) {
         const QStringList keys = keysOf(groups[g]);
         for (int i = 0; i < keys.size(); ++i)
             ids.insert(m_settings.value(QString("%1/%2").arg(groups[g], keys.at(i))).toString().section('|', 0, 0));

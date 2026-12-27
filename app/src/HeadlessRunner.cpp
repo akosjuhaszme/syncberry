@@ -15,6 +15,7 @@ HeadlessRunner::HeadlessRunner(QObject *parent)
     : QObject(parent), m_sync(SyncController::Background), m_lastTick(QDateTime::currentDateTime()), m_ran(0), m_pauses(0)
 {
     connect(&m_sync, SIGNAL(approvalNeeded(int)), this, SLOT(onApprovalNeeded(int)));
+    connect(&m_sync, SIGNAL(signInNeeded()), this, SLOT(onSignInNeeded()));
     connect(&m_sync, SIGNAL(backgroundDone()), this, SLOT(onDone()));
     QTimer::singleShot(0, this, SLOT(start()));
     QTimer *tick = new QTimer(this);
@@ -32,6 +33,14 @@ void HeadlessRunner::onApprovalNeeded(int changes)
     bb::platform::Notification *n = new bb::platform::Notification(this);
     n->setTitle("SyncBerry");
     n->setBody(QString::fromUtf8("%1 changes are waiting for your approval. Open SyncBerry.").arg(changes));
+    n->notify();
+}
+
+void HeadlessRunner::onSignInNeeded()
+{
+    bb::platform::Notification *n = new bb::platform::Notification(this);
+    n->setTitle("SyncBerry");
+    n->setBody("Apple ended the iCloud session. Open SyncBerry and sign in again.");
     n->notify();
 }
 

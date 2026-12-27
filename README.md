@@ -1,6 +1,6 @@
 # SyncBerry
 
-Native BlackBerry 10 (Cascades) app that syncs [TickTick](https://ticktick.com/) and [Notion](https://www.notion.com/) with **Remember**, the task and note app built into the phone. No new to-do app to learn: your tasks and notes show up where BlackBerry already keeps them.
+Native BlackBerry 10 (Cascades) app that syncs [TickTick](https://ticktick.com/), [Notion](https://www.notion.com/) and iCloud (Apple Reminders and Notes, read-only) with **Remember**, the task and note app built into the phone. No new to-do app to learn: your tasks and notes show up where BlackBerry already keeps them.
 
 **A rooted BlackBerry 10 phone with Development Mode is required.** BlackBerry's signing servers are gone, so SyncBerry can only be installed as an unsigned development `.bar`.
 
@@ -29,6 +29,7 @@ Built, but not separately confirmed on the phone yet:
 - New tasks written into a `TickTick: <list>` folder in Remember
 - Due dates and tags edited on the phone
 - Notes edited on the phone changing the Notion page
+- Apple Reminders and Notes arriving from iCloud (one way, nothing is changed in iCloud)
 
 ## Setup
 
@@ -42,6 +43,13 @@ For Notion (optional, also works without TickTick):
 2. Share the pages you want on the phone with it: in the Content access tab, or in the page's ••• menu under Connections. Subpages are included.
 3. Enter the connection's API token in SyncBerry and start a sync.
 
+For Apple Reminders and Notes (optional, also works alone):
+
+1. Enter your Apple Account and its normal password in SyncBerry, then the six-digit code your Apple device shows. No server is involved: the phone talks to Apple directly.
+2. The password is not stored. Apple ends the session from time to time, then you sign in again.
+
+Apple offers no official interface for this. SyncBerry uses the web services behind icloud.com, so a change at Apple can break it at any time. It does not work with Advanced Data Protection.
+
 Try it with a few unimportant tasks first, because this is an alpha that can change and delete tasks in your TickTick account and change pages in Notion.
 
 ## More
@@ -50,8 +58,8 @@ Try it with a few unimportant tasks first, because this is an alpha that can cha
 - [FEASIBILITY.md](FEASIBILITY.md): the original research (Hungarian)
 - `spike/`: the small test app that first tried out the Remember API
 
-SyncBerry is an independent project and is not affiliated with TickTick, Notion or BlackBerry. If you like it, you can [buy me a coffee on Ko-fi](https://ko-fi.com/akosjuhaszme).
+SyncBerry is an independent project and is not affiliated with TickTick, Notion, Apple or BlackBerry. If you like it, you can [buy me a coffee on Ko-fi](https://ko-fi.com/akosjuhaszme).
 
 ## License
 
-[MIT](LICENSE). Bundled: Mbed TLS (Apache-2.0) and the Mozilla root certificate list (MPL-2.0).
+[MIT](LICENSE). How iCloud's web services work was learned from [pyicloud](https://github.com/timlaing/pyicloud) (MIT). Bundled: Mbed TLS (Apache-2.0) and the Mozilla root certificate list (MPL-2.0).

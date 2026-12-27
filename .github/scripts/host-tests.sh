@@ -16,3 +16,14 @@ g++ $flags -Itests/mock tests/test_ticktick.cpp $src/TickTickParse.cpp $src/Tick
 # shellcheck disable=SC2086
 g++ $flags tests/test_notion.cpp $src/NotionParse.cpp $src/NotionEdit.cpp $qt -o "$out/notion"
 "$out/notion"
+# Needs zlib (zlib1g-dev) and the Mbed TLS sources the app is built with.
+tls=${MBEDTLS_DIR:-app/3rdparty/mbedtls}
+if [ ! -e "$tls/library/bignum.c" ]; then
+    tls="$out/mbedtls"
+    git clone -q --depth 1 -b v3.6.8 https://github.com/Mbed-TLS/mbedtls "$tls"
+fi
+make -s -j"$(nproc)" -C "$tls/library" CC=gcc CFLAGS="-O2 -fPIC" libmbedcrypto.a >/dev/null
+# shellcheck disable=SC2086
+g++ $flags -Itests/mock -I"$tls/include" tests/test_icloud.cpp $src/IcloudClient.cpp $src/IcloudParse.cpp $src/IcloudCrypto.cpp \
+    $src/TickTickParse.cpp $qt "$tls/library/libmbedcrypto.a" -lz -o "$out/icloud"
+"$out/icloud"

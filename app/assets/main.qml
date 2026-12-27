@@ -24,7 +24,7 @@ NavigationPane {
         titleBar: TitleBar { title: "SyncBerry" }
         // The letters of the phone's own apps. They do not fire while a text field has focus.
         shortcuts: [
-            Shortcut { key: "r"; onTriggered: if ((sync.hasToken || sync.hasNotion) && !sync.busy) sync.syncNow() },
+            Shortcut { key: "r"; onTriggered: if (sync.connected && !sync.busy) sync.syncNow() },
             Shortcut { key: "t"; onTriggered: scroller.scrollToPoint(0, 0, ScrollAnimation.Smooth) },
             Shortcut { key: "b"; onTriggered: scroller.scrollToPoint(0, 100000, ScrollAnimation.Smooth) }
         ]
@@ -32,7 +32,7 @@ NavigationPane {
             ActionItem {
                 title: qsTr("Sync")
                 ActionBar.placement: ActionBarPlacement.OnBar
-                enabled: (sync.hasToken || sync.hasNotion) && !sync.busy
+                enabled: sync.connected && !sync.busy
                 onTriggered: sync.syncNow()
             },
             ActionItem {
@@ -57,6 +57,18 @@ NavigationPane {
                 ActionBar.placement: ActionBarPlacement.InOverflow
                 enabled: sync.hasNotion && !sync.busy
                 onTriggered: sync.clearNotionToken()
+            },
+            ActionItem {
+                title: sync.icloudNotes ? qsTr("iCloud: leave out notes") : qsTr("iCloud: sync notes too")
+                ActionBar.placement: ActionBarPlacement.InOverflow
+                enabled: sync.hasIcloud && !sync.busy
+                onTriggered: sync.setIcloudNotes(!sync.icloudNotes)
+            },
+            ActionItem {
+                title: qsTr("Sign out of iCloud")
+                ActionBar.placement: ActionBarPlacement.InOverflow
+                enabled: sync.icloud != "" && !sync.busy
+                onTriggered: sync.icloudSignOut()
             }
         ]
         ScrollView {
@@ -64,7 +76,7 @@ NavigationPane {
             Container {
                 topPadding: 20; leftPadding: 20; rightPadding: 20; bottomPadding: 20
                 Label {
-                    text: sync.hasNotion ? "TickTick ↔ Remember ↔ Notion" : "TickTick ↔ Remember"
+                    text: "TickTick ↔ Remember" + (sync.hasNotion ? " ↔ Notion" : "") + (sync.hasIcloud ? "\niCloud → Remember" : "")
                     multiline: true
                     textStyle.base: SystemDefaults.TextStyles.SubtitleText
                 }
@@ -99,6 +111,61 @@ NavigationPane {
                         text: qsTr("Save Notion token")
                         onClicked: { sync.setNotionToken(notionField.text); notionField.text = "" }
                     }
+                }
+                Container {
+                    visible: !sync.hasIcloud && sync.icloud != "code"
+                    Label {
+                        text: qsTr("Apple Reminders and Notes (optional, read-only: nothing changes in iCloud). Uses the same sign-in as icloud.com, not an official Apple interface. The password is not stored, so Apple asks for it again from time to time:")
+                        multiline: true
+                    }
+                    TextField {
+                        id: appleField
+                        hintText: qsTr("Apple Account (e-mail address)")
+                        inputMode: TextFieldInputMode.EmailAddress
+                        text: sync.icloudAccount
+                    }
+                    TextField {
+                        id: applePasswordField
+                        hintText: qsTr("Password (not an app-specific one)")
+                        inputMode: TextFieldInputMode.Password
+                    }
+                    Button {
+                        text: qsTr("Sign in to iCloud")
+                        enabled: !sync.busy
+                        onClicked: { sync.icloudSignIn(appleField.text, applePasswordField.text); applePasswordField.text = "" }
+                    }
+                }
+                Container {
+                    visible: sync.icloud == "code"
+                    Label {
+                        text: qsTr("Allow the sign-in on your iPhone, iPad or Mac and enter the six-digit code it shows, or ask for a text message:")
+                        multiline: true
+                    }
+                    TextField {
+                        id: appleCodeField
+                        hintText: "123456"
+                        inputMode: TextFieldInputMode.NumbersAndPunctuation
+                    }
+                    Button {
+                        text: qsTr("Send code")
+                        enabled: !sync.busy
+                        onClicked: { sync.icloudSubmitCode(appleCodeField.text); appleCodeField.text = "" }
+                    }
+                    Button {
+                        text: qsTr("Text me a code instead")
+                        enabled: !sync.busy
+                        onClicked: sync.icloudSendSms()
+                    }
+                    Button {
+                        text: qsTr("Cancel")
+                        enabled: !sync.busy
+                        onClicked: sync.icloudSignOut()
+                    }
+                }
+                Label {
+                    visible: sync.icloudMessage != ""
+                    text: "iCloud: " + sync.icloudMessage
+                    multiline: true
                 }
                 Label {
                     text: sync.writeBack ? qsTr("Send changes to TickTick: on") : qsTr("Send changes to TickTick: off")

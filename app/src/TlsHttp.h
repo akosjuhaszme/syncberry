@@ -11,6 +11,7 @@
 struct TlsHttpResult {
     int status;            // HTTP status, 0 if no response
     std::string body;      // decoded body (chunked handled)
+    std::string head;      // status line and header lines, separated by CRLF
     std::string error;     // empty on success
     int retryAfter;        // seconds from a Retry-After header, 0 if none
     std::string tlsInfo;   // e.g. "TLSv1.3 TLS1-3-AES-128-GCM-SHA256"

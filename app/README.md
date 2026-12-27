@@ -1,6 +1,6 @@
-# SyncBerry (v0.7.4): how the sync behaves
+# SyncBerry (v0.8.0): how the sync behaves
 
-TickTick ↔ BlackBerry 10 Remember, and Notion ↔ Remember. Native Cascades app.
+TickTick ↔ BlackBerry 10 Remember, Notion ↔ Remember, and iCloud → Remember. Native Cascades app.
 
 - **Sign-in:** personal TickTick API token (web: Settings > Account > API Token), stored on the phone.
 - **Folders:** task lists get their own Remember folders (`TickTick: <list>`). NOTE lists, and single notes in task lists (task `kind` = `NOTE`), go into the built-in "Unfiled Entries - Notes" folder.
@@ -34,6 +34,19 @@ Build: `.github/workflows/remembersync.yml`. bb10-build compiles, and the BlackB
 - **Moved to Notion's trash:** the note is deleted from the phone, unless you edited it there or attached something. A page that is no longer shared stays on the phone.
 - **Many pages:** Notion allows about three requests a second, so the first sync can take several rounds. Up to 1,000 pages are listed, newest first.
 - API version 2026-03-11, with Notion's enhanced markdown (`src/Notion*`).
+
+## iCloud (Apple Reminders and Notes)
+
+- **One way:** nothing is ever changed in iCloud. What you edit, tick off or delete on the phone stays on the phone.
+- **Reminders:** each list gets a folder `iCloud: <list>`, with title, notes and due date. Only open reminders arrive; one completed in iCloud is completed in Remember too. Lists shared by others, alerts, subtask nesting, tags, repeats and pictures are left out.
+- **Notes:** plain text in the built-in notes folder, starting with a `— iCloud` line. Checklists and bullets are kept, tables, pictures and tags show as `[attachment]`. Locked notes are never read. Notes can be left out in the app menu.
+- **Changed on both sides:** iCloud wins and the phone's text is kept as a note.
+- **Deleted in iCloud, or locked there:** deleted from the phone too, unless you edited it there. This only happens when Apple says so for that very entry, never because it is missing from a list.
+- **Deleted on the phone:** does not come back, unless you choose "Bring back entries deleted here".
+- **Sign-in:** the password is proved to Apple without being sent (SRP) and is kept in memory only until the sign-in is complete. The session is stored in `icloud.json` in the app's own folder, readable only by the app (and by root). It opens your iCloud data until it ends, so sign out if you lend the phone.
+- **Session ended:** the background program notifies you once, and TickTick and Notion go on syncing.
+- **Not supported:** security keys, Advanced Data Protection, accounts on Apple's servers for mainland China.
+- Code: `src/Icloud*`; facts about the web services come from pyicloud (MIT).
 
 ## TLS
 

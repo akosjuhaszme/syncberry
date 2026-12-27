@@ -11,6 +11,8 @@
 #include <QtCore/QtConcurrentRun>
 #include <bb/data/JsonDataAccess>
 #include <bb/system/Clipboard>
+#include <stdio.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 using namespace bb::pim::notebook;
@@ -23,7 +25,9 @@ static const unsigned kRetryDelay = 2; // seconds
 
 // The background program has 90 seconds for everything.
 static const int kNotionBudget = 5 * 60 * 1000;
-static const int kNotionBackgroundBudget = 35 * 1000;
+static const int kNotionBackgroundBudget = 30 * 1000;
+static const int kIcloudBudget = 5 * 60 * 1000;
+static const int kIcloudBackgroundBudget = 25 * 1000;
 
 static const int kMaxUnapproved = 5;
 static const int kMaxDeletes = 3;
@@ -118,6 +122,78 @@ static QList<TaskFate> runFates(const QStringList &tasks, const QStringList &lea
     return out;
 }
 
+// The iCloud session is a file of its own that only the app's user can read.
+static QVariantMap loadIcloud()
+{
+    QFile file(QFile::decodeName(dataFile("icloud.json")));
+    if (!file.open(QIODevice::ReadOnly))
+        return QVariantMap();
+    bb::data::JsonDataAccess json;
+    const QVariant v = json.loadFromBuffer(file.readAll());
+    return json.hasError() ? QVariantMap() : v.toMap();
+}
+
+static bool saveIcloud(const QVariantMap &state)
+{
+    const QByteArray name = dataFile("icloud.json"), part = name + ".new";
+    QFile::remove(QFile::decodeName(part));
+    const mode_t before = umask(077);
+    QFile file(QFile::decodeName(part));
+    const QByteArray json = ttToJson(state);
+    const bool ok = file.open(QIODevice::WriteOnly) && file.write(json) == json.size() && file.flush();
+    file.close();
+    umask(before);
+    return ok && ::rename(part.constData(), name.constData()) == 0;
+}
+
+struct AppleTransport : public IcTransport {
+    std::string ca;
+    int timeout;
+    virtual TlsHttpResult request(const char *method, const std::string &host, const std::string &path,
+                                  const std::vector<std::string> &headers, const std::string &body)
+    {
+        return tlsHttpRequest(method, host, path, headers, body, ca, timeout);
+    }
+};
+
+static IcResult runIcloud(const IcJob &job, const QByteArray &ca)
+{
+    AppleTransport http;
+    http.ca = std::string(ca.constData(), ca.size());
+    http.timeout = 30000;
+    return IcClient(&http, job.state).fetch(job);
+}
+
+enum IcStep { IcSignIn, IcSms, IcCode };
+
+struct IcSignInJob {
+    int step;
+    QVariantMap state;
+    QString account, password, code;
+    QByteArray ca;
+};
+
+struct IcSignInResult {
+    int outcome;
+    QVariantMap state;
+    QString error;
+};
+
+static IcSignInResult runIcloudSignIn(const IcSignInJob &job)
+{
+    AppleTransport http;
+    http.ca = std::string(job.ca.constData(), job.ca.size());
+    http.timeout = 30000;
+    IcClient client(&http, job.state);
+    IcSignInResult r;
+    r.outcome = job.step == IcSignIn ? client.signIn(job.account, job.password)
+              : job.step == IcSms ? client.sendSms() : client.submitCode(job.code, job.password);
+    r.state = client.state();
+    r.error = client.error();
+    tlsHttpClose();
+    return r;
+}
+
 // Many deletions at once may mean lost data instead of the user's wish.
 static bool tooManyDeletes(int deletes, int known)
 {
@@ -146,7 +222,9 @@ SyncController::SyncController(Mode mode, QObject *parent)
       m_service(new NotebookService(this)),
       m_store(m_service),
       m_notion(m_service),
+      m_icloud(m_service),
       m_tickTickOk(true),
+      m_othersOk(true),
       m_busy(false),
       m_written(0),
       m_errors(0),
@@ -170,14 +248,20 @@ SyncController::SyncController(Mode mode, QObject *parent)
     m_pending = m_settings.value("pending").toInt();
     m_pendingNotion = m_settings.value("pendingNotion").toInt();
     append("SyncBerry " SYNCBERRY_VERSION);
-    append(hasToken() ? "TickTick token is set."
-                      : "Enter your TickTick API token (TickTick web: Settings > Account > API Token).");
+    if (hasToken())
+        append("TickTick token is set.");
+    else if (!connected())
+        append("Enter your TickTick API token (TickTick web: Settings > Account > API Token), or connect Notion or iCloud.");
 
     connect(&m_autoTimer, SIGNAL(timeout()), this, SLOT(onAutoSync()));
     m_autoTimer.start(5 * 60 * 1000);
     if (hasNotion())
         append("Notion token is set.");
-    if (hasToken() || hasNotion())
+    if (icloud() == "ended")
+        append("iCloud: sign in again.");
+    else if (hasIcloud())
+        append("iCloud is connected.");
+    if (connected())
         QTimer::singleShot(3000, this, SLOT(syncNow()));
 }
 
@@ -205,7 +289,7 @@ void SyncController::onAutoSync()
         return;
     m_settings.sync(); // the background program may have synced since
     const int age = m_settings.value("lastRun").toDateTime().secsTo(QDateTime::currentDateTime());
-    if (!(hasToken() || hasNotion()) || !isDue() || (age >= 0 && age < interval(m_settings) * 60))
+    if (!connected() || !isDue() || (age >= 0 && age < interval(m_settings) * 60))
         return;
     append(QString::fromUtf8("Automatic sync starting."));
     syncNow();
@@ -217,9 +301,9 @@ void SyncController::syncInBackground()
     // First of all, so that a crash later on cannot look like a missing start.
     m_settings.setValue("lastWake", QDateTime::currentDateTime().toString("yyyy.MM.dd hh:mm"));
     m_settings.sync();
-    const bool connected = hasToken() || hasNotion();
+    const bool connected = this->connected();
     if (!connected)
-        append(QString::fromUtf8("Background program started, but there is no token."));
+        append(QString::fromUtf8("Background program started, but there is no account to sync."));
     else if (!isDue() && m_settings.value("timerStep", interval(m_settings)).toInt() >= interval(m_settings))
         append(QString::fromUtf8("Background program started and skipped the sync, there was one recently."));
     if (connected && isDue()) {
@@ -322,6 +406,7 @@ void SyncController::refresh()
     emit logChanged();
     emit busyChanged();
     emit writeBackChanged();
+    emit tokenChanged();
 }
 
 QString SyncController::lastWake() const
@@ -394,6 +479,135 @@ void SyncController::clearNotionToken()
     emit writeBackChanged();
     m_settings.sync();
     append("Notion token removed. The notes stay on the phone.");
+    emit tokenChanged();
+}
+
+QString SyncController::icloud() const
+{
+    if (!m_icloudSignIn.isEmpty())
+        return "code";
+    return m_settings.value("icloud").toString();
+}
+
+QString SyncController::icloudAccount() const
+{
+    return m_settings.value("icloudAccount").toString();
+}
+
+bool SyncController::icloudNotes() const
+{
+    return m_settings.value("icloudNotes", true).toBool();
+}
+
+void SyncController::setIcloudNotes(bool on)
+{
+    m_settings.setValue("icloudNotes", on);
+    m_settings.sync();
+    append(on ? "iCloud: notes are synced too." : "iCloud: only reminders are synced. The notes stay on the phone.");
+    emit tokenChanged();
+}
+
+void SyncController::icloudSignIn(const QString &account, const QString &password)
+{
+    if (m_busy || account.trimmed().isEmpty() || password.isEmpty())
+        return;
+    m_settings.setValue("icloudAccount", account.trimmed().toLower());
+    m_icloudPassword = password;
+    m_icloudSignIn = QVariantMap();
+    startIcloudSignIn(IcSignIn, QString());
+}
+
+void SyncController::icloudSubmitCode(const QString &code)
+{
+    QString digits = code;
+    digits.remove(' ');
+    if (!m_busy && !m_icloudSignIn.isEmpty() && !digits.isEmpty())
+        startIcloudSignIn(IcCode, digits);
+}
+
+void SyncController::icloudSendSms()
+{
+    if (!m_busy && !m_icloudSignIn.isEmpty())
+        startIcloudSignIn(IcSms, QString());
+}
+
+void SyncController::startIcloudSignIn(int step, const QString &code)
+{
+    if (!lock()) {
+        m_icloudMessage = "A background sync is running, try again in a minute.";
+        emit tokenChanged();
+        return;
+    }
+    IcSignInJob job;
+    job.step = step;
+    job.state = step == IcSignIn ? loadIcloud() : m_icloudSignIn;
+    job.account = icloudAccount();
+    job.password = m_icloudPassword;
+    job.code = code;
+    job.ca = caFile();
+    m_icloudMessage = "Talking to Apple...";
+    m_busy = true;
+    emit busyChanged();
+    emit tokenChanged();
+    QFutureWatcher<IcSignInResult> *w = new QFutureWatcher<IcSignInResult>(this);
+    connect(w, SIGNAL(finished()), this, SLOT(onIcloudSignIn()));
+    w->setFuture(QtConcurrent::run(runIcloudSignIn, job));
+}
+
+void SyncController::endIcloudSignIn()
+{
+    m_icloudPassword.fill('x');
+    m_icloudPassword.clear();
+    m_icloudSignIn.clear();
+}
+
+void SyncController::onIcloudSignIn()
+{
+    QFutureWatcher<IcSignInResult> *w = static_cast<QFutureWatcher<IcSignInResult> *>(sender());
+    w->deleteLater();
+    const IcSignInResult r = w->result();
+    m_icloudMessage = r.error;
+    bool signedIn = false;
+    if (r.outcome == IcClient::Ok) {
+        endIcloudSignIn();
+        signedIn = saveIcloud(r.state);
+        m_icloudMessage = signedIn ? QString() : QString("The session could not be saved on the phone.");
+        if (signedIn)
+            m_settings.setValue("icloud", "ok");
+        append(signedIn ? "iCloud: signed in." : "iCloud: " + m_icloudMessage);
+    } else if (r.outcome == IcClient::NeedCode) {
+        m_icloudSignIn = r.state;
+        append(r.error.isEmpty() ? "iCloud: Apple wants the six-digit code." : "iCloud: " + r.error);
+    } else {
+        if (!m_icloudSignIn.isEmpty())
+            m_icloudSignIn = r.state; // a wrong code can be corrected
+        else
+            endIcloudSignIn();
+        append("iCloud: " + r.error);
+    }
+    m_settings.sync();
+    unlock();
+    m_busy = false;
+    emit busyChanged();
+    emit tokenChanged();
+    if (signedIn)
+        syncNow();
+}
+
+void SyncController::icloudSignOut()
+{
+    if (m_busy)
+        return;
+    endIcloudSignIn();
+    m_icloudMessage.clear();
+    if (icloud().isEmpty()) { // only a sign-in was cancelled
+        emit tokenChanged();
+        return;
+    }
+    QFile::remove(QFile::decodeName(dataFile("icloud.json")));
+    m_settings.remove("icloud");
+    m_settings.sync();
+    append("iCloud: signed out. The reminders and notes stay on the phone.");
     emit tokenChanged();
 }
 
@@ -490,7 +704,7 @@ void SyncController::restoreDeleted()
 {
     if (m_busy)
         return;
-    append(QString::fromUtf8("The next sync brings back %1 deleted entries.").arg(m_store.restoreDeleted() + m_notion.restoreDeleted()));
+    append(QString::fromUtf8("The next sync brings back %1 deleted entries.").arg(m_store.restoreDeleted() + m_notion.restoreDeleted() + m_icloud.restoreDeleted()));
 }
 
 void SyncController::append(const QString &line)
@@ -578,8 +792,8 @@ void SyncController::syncNow()
 {
     if (m_busy)
         return;
-    if (!hasToken() && !hasNotion()) {
-        append("Enter a token first.");
+    if (!connected()) {
+        append("Connect TickTick, Notion or iCloud first.");
         return;
     }
     if (!m_store.isReachable()) {
@@ -621,6 +835,7 @@ void SyncController::syncNow()
     QString unlinked;
     m_store.unlinkReused(&unlinked);
     m_notion.checkPhone(&unlinked);
+    m_icloud.checkPhone(&unlinked);
     if (!unlinked.isEmpty())
         append(unlinked.trimmed());
     m_folders.clear();
@@ -977,7 +1192,7 @@ void SyncController::finish(bool ok)
     }
     m_tickTickOk = ok;
     if (!hasNotion()) {
-        done(ok);
+        syncIcloud(ok);
         return;
     }
     if (!step("syncing Notion")) {
@@ -1043,7 +1258,71 @@ void SyncController::onNotionFetched()
         overtaken();
         return;
     }
-    done(m_tickTickOk && !failed && r.error.isEmpty());
+    syncIcloud(m_tickTickOk && !failed && r.error.isEmpty());
+}
+
+void SyncController::syncIcloud(bool ok)
+{
+    m_othersOk = ok;
+    if (!hasIcloud()) {
+        done(ok);
+        return;
+    }
+    if (!step("syncing iCloud")) {
+        overtaken();
+        return;
+    }
+    routine("Loading iCloud reminders" + QString(icloudNotes() ? " and notes..." : "..."));
+    IcJob job;
+    job.state = loadIcloud();
+    job.notes = icloudNotes();
+    job.budgetMs = m_mode == Background ? kIcloudBackgroundBudget : kIcloudBudget;
+    m_icloud.fillJob(&job);
+    QFutureWatcher<IcResult> *w = new QFutureWatcher<IcResult>(this);
+    connect(w, SIGNAL(finished()), this, SLOT(onIcloudFetched()));
+    w->setFuture(QtConcurrent::run(runIcloud, job, caFile()));
+}
+
+void SyncController::onIcloudFetched()
+{
+    QFutureWatcher<IcResult> *w = static_cast<QFutureWatcher<IcResult> *>(sender());
+    w->deleteLater();
+    const IcResult r = w->result();
+    m_settings.sync();
+    const bool alone = step("writing iCloud entries");
+    if (alone && hasIcloud() && !saveIcloud(r.state)) // Apple renews the cookies with every sync
+        append("iCloud: the session could not be saved on the phone.");
+    QString log;
+    const int failed = m_icloud.apply(r, &log);
+    if (!log.isEmpty())
+        append(log.trimmed());
+    if (r.error.isEmpty() || r.reminders || r.notes)
+        routine(QString("iCloud: %1 open reminders in %2 lists, %3 notes.").arg(r.reminders).arg(r.lists.size()).arg(r.notes));
+    if (r.locked)
+        routine(QString("%1 locked notes are left out.").arg(r.locked));
+    if (r.unreadable)
+        append(QString("%1 iCloud entries could not be read.").arg(r.unreadable));
+    if (r.waiting)
+        append(QString("%1 more iCloud notes come with the next sync.").arg(r.waiting));
+    const int edited = m_icloud.editedHere();
+    if (edited)
+        routine(QString("%1 iCloud entries were changed on the phone. The changes stay here, nothing is sent to iCloud.").arg(edited));
+    if (!r.error.isEmpty())
+        append("iCloud: " + r.error);
+    if (r.signInAgain) {
+        m_settings.setValue("icloud", "ended");
+        m_icloudMessage = "Apple ended the session, please sign in again.";
+        append("iCloud: open SyncBerry and sign in again.");
+        emit tokenChanged();
+        emit signInNeeded();
+    }
+    m_written += r.reminders + r.notes;
+    m_errors += failed + !r.error.isEmpty();
+    if (!alone) {
+        overtaken();
+        return;
+    }
+    done(m_othersOk && !failed && r.error.isEmpty());
 }
 
 void SyncController::done(bool ok)

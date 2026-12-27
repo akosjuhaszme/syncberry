@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# SyncBerry (TickTick and Notion <-> BB10 Remember). Built in CI with ghcr.io/xiazy/blackberry10-toolchain (bb10-build).
+# SyncBerry (TickTick, Notion and iCloud with BB10 Remember). Built in CI with ghcr.io/xiazy/blackberry10-toolchain (bb10-build).
 cmake_minimum_required(VERSION 3.20)
 project(syncberry LANGUAGES C CXX)
 set(CMAKE_C_STANDARD 99)
@@ -22,9 +22,9 @@ target_include_directories(mbedtls_bundled PUBLIC "${MBEDTLS_DIR}/include" PRIVA
 
 # Shared by the app and its background program.
 qt4_wrap_cpp(CORE_MOC src/SyncController.h)
-add_library(synccore STATIC src/SyncController.cpp src/RememberStore.cpp src/TickTickParse.cpp src/TickTickWrite.cpp src/NotionParse.cpp src/NotionEdit.cpp src/NotionFetch.cpp src/NotionStore.cpp src/TlsHttp.cpp src/HttpParse.cpp src/SyncLock.cpp ${CORE_MOC})
+add_library(synccore STATIC src/SyncController.cpp src/RememberStore.cpp src/TickTickParse.cpp src/TickTickWrite.cpp src/NotionParse.cpp src/NotionEdit.cpp src/NotionFetch.cpp src/NotionStore.cpp src/IcloudCrypto.cpp src/IcloudParse.cpp src/IcloudClient.cpp src/IcloudStore.cpp src/TlsHttp.cpp src/HttpParse.cpp src/SyncLock.cpp ${CORE_MOC})
 target_include_directories(synccore PUBLIC src)
-target_link_libraries(synccore PUBLIC mbedtls_bundled)
+target_link_libraries(synccore PUBLIC mbedtls_bundled z)
 
 qt4_wrap_cpp(APP_MOC src/BackgroundTimer.h)
 add_executable(syncberry src/main.cpp src/BackgroundTimer.cpp ${APP_MOC})
