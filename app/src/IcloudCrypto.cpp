@@ -8,6 +8,8 @@
 #include <mbedtls/pkcs5.h>
 #include <mbedtls/sha256.h>
 #include <psa/crypto.h>
+// The BB10 SDK's zlib.h uses std::va_list without including its header.
+#include <cstdarg>
 #include <zlib.h>
 
 namespace {
