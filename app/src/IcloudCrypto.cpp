@@ -8,8 +8,12 @@
 #include <mbedtls/pkcs5.h>
 #include <mbedtls/sha256.h>
 #include <psa/crypto.h>
-// The BB10 SDK's zlib.h uses std::va_list without including its header.
-#include <cstdarg>
+// The BB10 SDK's zlib.h names std::va_list, but clang's own stdarg.h, which
+// this toolchain finds first, only defines the global one.
+#include <stdarg.h>
+#ifdef __QNX__
+namespace std { using ::va_list; }
+#endif
 #include <zlib.h>
 
 namespace {
