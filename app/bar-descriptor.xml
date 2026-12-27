@@ -6,7 +6,7 @@
     <!-- Without this the packager silently drops entryPoint and invoke-target. -->
     <platformVersion>10.3.0</platformVersion>
     <buildId>1</buildId>
-    <description>Syncs TickTick tasks and notes, Notion pages and iCloud reminders and notes (read-only) with Remember, the app built into BlackBerry 10. Unofficial.</description>
+    <description>Syncs TickTick, Notion and iCloud (read-only) tasks and notes with Remember, built into BlackBerry 10. Alpha version. Requires a rooted phone with Development Mode. Unofficial: not affiliated with TickTick, Notion or Apple.</description>
     <author>akosjuhaszme</author>
     <initialWindow>
         <systemChrome>none</systemChrome>
