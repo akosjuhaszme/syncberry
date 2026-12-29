@@ -19,7 +19,7 @@ static const char *kBuild = "clientBuildNumber=2534Project66&clientMasteringNumb
 
 static const char *kReminders = "com.apple.reminders";
 static const char *kNotes = "com.apple.notes";
-static const int kReminderPage = 50;  // small, the background program has 10 MB of memory
+static const int kReminderPage = 50;  // small, the background program has little memory
 static const int kNotePage = 100;
 static const int kNoteBatch = 10;     // notes read at once
 static const int kMaxPages = 40;

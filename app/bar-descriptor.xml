@@ -2,7 +2,7 @@
 <qnx xmlns="http://www.qnx.com/schemas/application/1.0">
     <id>com.github.akosjuhaszme.syncberry</id>
     <name>SyncBerry</name>
-    <versionNumber>0.8.3</versionNumber>
+    <versionNumber>0.8.4</versionNumber>
     <!-- Without this the packager silently drops entryPoint and invoke-target. -->
     <platformVersion>10.3.0</platformVersion>
     <buildId>1</buildId>
@@ -23,8 +23,8 @@
     <entryPoint id="SyncBerryHeadless">
         <name>SyncBerryHeadless</name>
         <entryPointType>Qnx/Elf</entryPointType>
-        <!-- Up to 10 MB of memory; without a class the system allows only 3 MB. -->
-        <permission system="true">_sys_headless_large</permission>
+        <!-- Up to 30 MB of memory, the largest class; without one the system allows only 3 MB. -->
+        <permission system="true">_sys_headless_xlarge</permission>
     </entryPoint>
     <!-- Started by the timer that src/BackgroundTimer.cpp registers under this id. -->
     <invoke-target id="com.github.akosjuhaszme.syncberry.headless" system="false">
