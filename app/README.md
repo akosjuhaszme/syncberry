@@ -1,4 +1,4 @@
-# SyncBerry (v0.8.1): how the sync behaves
+# SyncBerry (v0.8.2): how the sync behaves
 
 TickTick ↔ BlackBerry 10 Remember, Notion ↔ Remember, and iCloud → Remember. Native Cascades app.
 
@@ -38,7 +38,7 @@ Build: `.github/workflows/remembersync.yml`. bb10-build compiles, and the BlackB
 ## iCloud (Apple Reminders and Notes)
 
 - **One way:** nothing is ever changed in iCloud. What you edit, tick off or delete on the phone stays on the phone.
-- **Reminders:** each list gets a folder `iCloud: <list>`, with title, notes and due date. Only open reminders arrive; one completed in iCloud is completed in Remember too. Lists shared by others, alerts, subtask nesting, tags, repeats and pictures are left out.
+- **Reminders:** each list gets a folder `iCloud: <list>`, with title, notes and due date. Only open reminders arrive; one completed in iCloud is completed in Remember too. A repeating one starts with a line such as `Repeats every week on Mon`; its date moves on when it is completed in iCloud, and it is then open again here. Lists shared by others, alerts, subtask nesting, tags and pictures are left out.
 - **Notes:** plain text in the built-in notes folder, starting with a `— iCloud` line. Checklists and bullets are kept, tables, pictures and tags show as `[attachment]`. Locked notes are never read. Notes can be left out in the app menu.
 - **Changed on both sides:** iCloud wins and the phone's text is kept as a note.
 - **Deleted in iCloud, or locked there:** deleted from the phone too, unless you edited it there. This only happens when Apple says so for that very entry, never because it is missing from a list.
