@@ -195,7 +195,10 @@ bool IcloudStore::write(const IcItem &item, const NotebookId &folder, QString *l
     const bool exists = isOurs(entry, base);
     if (!exists && item.completed) // completed before it ever got to the phone
         return true;
-    const QString text = item.isNote ? QString::fromUtf8(kNoteMark) + "\n\n" + item.text.trimmed() : item.text;
+    // Remember's own repetition would make dates of its own next to Apple's, so it is only text.
+    const QString text = item.isNote ? QString::fromUtf8(kNoteMark) + "\n\n" + item.text.trimmed()
+                       : item.repeats.isEmpty() ? item.text
+                       : item.text.isEmpty() ? item.repeats : item.repeats + "\n\n" + item.text;
     const QString source = hashOf(item.title, text) + "|" + ttFormatDate(item.due) + "|" + (item.completed ? "1" : "0");
     if (exists && base.value("source").toString() == source) { // nothing new to show, edits made here stay
         base.insert("stamp", item.stamp);
@@ -228,7 +231,10 @@ bool IcloudStore::write(const IcItem &item, const NotebookId &folder, QString *l
         base.insert("completed", wasDone);
     }
     // Ticked off here: stays so while Apple only changed something else.
-    const bool completed = item.completed || (exists && isDone(entry) && !base.value("completed").toBool());
+    // The next date of a repeating one is open again.
+    const bool nextDate = !item.repeats.isEmpty() && base.contains("source")
+        && base.value("source").toString().section('|', 1, 1) != ttFormatDate(item.due);
+    const bool completed = item.completed || (exists && !nextDate && isDone(entry) && !base.value("completed").toBool());
     if (!exists)
         entry = NotebookEntry();
     NotebookEntryDescription d;

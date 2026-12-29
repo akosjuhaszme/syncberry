@@ -14,6 +14,7 @@ struct IcItem {
     QString list;    // record name of a reminder's list
     QString title, text;
     QDateTime due;   // local time, invalid if none
+    QString repeats; // a repeating reminder in words, empty for the others
     bool completed;
     bool gone;       // deleted, in the trash, or a note that was locked
     bool readable;   // false if the content could not be decoded
@@ -34,6 +35,8 @@ QString icReference(const QVariantMap &record, const char *name);
 QString icText(const QVariantMap &record, const char *name);
 
 IcItem icParseReminder(const QVariantMap &record);
+// A RecurrenceRule record in words, e.g. "Repeats every 2 weeks on Mon, Thu".
+QString icRepeats(const QVariantMap &rule);
 // Without the text if the record has none (the list of notes leaves it out).
 IcItem icParseNote(const QVariantMap &record);
 

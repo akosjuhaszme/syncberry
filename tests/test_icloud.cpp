@@ -209,7 +209,10 @@ struct FakeApple : public IcTransport {
             if (!b.contains("continuationMarker"))
                 return answer(200, "", "{\"continuationMarker\":\"m1\",\"records\":[" + reminder("A", ",\"DueDate\":{\"value\":1735862400000},\"TimeZone\":{\"value\":\"Europe/Budapest\"}")
                               + ",{\"recordName\":\"Alarm/1\",\"recordType\":\"Alarm\",\"fields\":{}}]}");
-            return answer(200, "", "{\"records\":[" + reminder("B", ",\"AllDay\":{\"value\":1},\"DueDate\":{\"value\":1735862400000}") + "]}");
+            return answer(200, "", "{\"records\":[" + reminder("B", ",\"AllDay\":{\"value\":1},\"DueDate\":{\"value\":1735862400000}")
+                          + ",{\"recordName\":\"RecurrenceRule/1\",\"recordType\":\"RecurrenceRule\",\"fields\":{\"Frequency\":{\"value\":1},\"Interval\":{\"value\":1},"
+                            "\"DaysOfTheWeek\":{\"value\":\"" + QByteArray("[{\"dayOfTheWeek\":2,\"weekNumber\":0}]").toBase64()
+                          + "\",\"type\":\"BYTES\"},\"Reminder\":{\"value\":{\"recordName\":\"Reminder/A\"},\"type\":\"REFERENCE\"}}}]}");
         }
         const QByteArray note = "\"recordType\":\"Note\",\"fields\":{\"TitleEncrypted\":{\"value\":\"" + QByteArray("Lista").toBase64()
             + "\",\"type\":\"ENCRYPTED_BYTES\"},\"ModificationDate\":{\"value\":1735776000000}";
@@ -263,6 +266,8 @@ static void testClient()
     CHECK(r.reminders == 2 && r.notes == 3 && r.locked == 1 && r.unreadable == 0 && r.waiting == 0);
     CHECK(r.lists.size() == 2 && r.lists.value("List/L1") == "Home");
     CHECK(r.empty == QStringList("Errands"));
+    CHECK(item(r, "Reminder/A") && item(r, "Reminder/A")->repeats == "Repeats every week on Mon");
+    CHECK(item(r, "Reminder/B") && item(r, "Reminder/B")->repeats.isEmpty());
     CHECK(item(r, "Reminder/A") && item(r, "Reminder/A")->title == "Fixture Reminder" && item(r, "Reminder/A")->list == "List/L1");
     CHECK(item(r, "Reminder/A")->due.toMSecsSinceEpoch() == 1735862400000LL);
     CHECK(item(r, "Reminder/B")->due == QDateTime(QDate(2025, 1, 3), QTime(0, 0)));
@@ -300,10 +305,37 @@ static void testClient()
     CHECK(apple.calls.size() > 1); // validate names the right one again
 }
 
+static QString repeats(int frequency, int interval, const char *week, const char *month)
+{
+    QVariantMap fields, v;
+    v.insert("value", frequency);
+    fields.insert("Frequency", v);
+    v.insert("value", interval);
+    fields.insert("Interval", v);
+    v.insert("value", QString::fromLatin1(QByteArray(week).toBase64()));
+    fields.insert("DaysOfTheWeek", v);
+    v.insert("value", QString::fromLatin1(QByteArray(month).toBase64()));
+    fields.insert("DaysOfTheMonth", v);
+    QVariantMap rule;
+    rule.insert("fields", fields);
+    return icRepeats(rule);
+}
+
+static void testRepeats()
+{
+    CHECK(repeats(0, 1, "", "") == "Repeats every day");
+    CHECK(repeats(1, 2, "[{\"dayOfTheWeek\":2,\"weekNumber\":0},{\"dayOfTheWeek\":5,\"weekNumber\":0}]", "[]") == "Repeats every 2 weeks on Mon, Thu");
+    CHECK(repeats(2, 1, "[]", "[1,15]") == "Repeats every month on day 1, 15");
+    CHECK(repeats(2, 1, "[{\"dayOfTheWeek\":2,\"weekNumber\":1}]", "") == "Repeats every month");
+    CHECK(repeats(2, 1, "", "[-1]") == "Repeats every month");
+    CHECK(repeats(9, 1, "", "") == "Repeats");
+}
+
 int main()
 {
     setenv("TZ", "Europe/Budapest", 1);
     CHECK(psa_crypto_init() == PSA_SUCCESS);
+    testRepeats();
     testSrp();
     testDocuments();
     testClient();

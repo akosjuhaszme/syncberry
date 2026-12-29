@@ -2,6 +2,7 @@
 #include "IcloudParse.h"
 #include "IcloudCrypto.h"
 
+#include <QRegExp>
 #include <QStringList>
 #include <QVariantList>
 
@@ -207,6 +208,50 @@ static QString document(const QVariantMap &record, const char *name, IcItem *ite
     return text;
 }
 
+// Apple stores these lists as JSON in base64, older records as plain lists.
+static QStringList numbersIn(const QVariant &field, const char *pattern)
+{
+    QStringList found;
+    if (field.type() == QVariant::List) {
+        const QVariantList list = field.toList();
+        for (int i = 0; i < list.size(); ++i)
+            found << QString::number(list.at(i).toInt());
+        return found;
+    }
+    const QString json = QString::fromUtf8(QByteArray::fromBase64(field.toString().toLatin1()));
+    QRegExp rx(pattern);
+    for (int at = 0; (at = rx.indexIn(json, at)) >= 0; at += rx.matchedLength())
+        found << rx.cap(1);
+    return found;
+}
+
+QString icRepeats(const QVariantMap &rule)
+{
+    static const char *const units[] = { "day", "week", "month", "year", "hour" };
+    static const char *const names[] = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
+    bool ok = false;
+    const int unit = icField(rule, "Frequency").toInt(&ok);
+    if (!ok || unit < 0 || unit > 4)
+        return "Repeats";
+    const int interval = icField(rule, "Interval").toInt();
+    QString text = QString("Repeats every ") + (interval > 1 ? QString("%1 %2s").arg(interval).arg(units[unit]) : QString(units[unit]));
+    const QVariant week = icField(rule, "DaysOfTheWeek");
+    // "The first Monday" is left out, so that it does not read as every Monday.
+    if (numbersIn(week, "\"weekNumber\"\\s*:\\s*(-?[1-9])").isEmpty() || week.type() == QVariant::List) {
+        const QStringList days = numbersIn(week, "\"dayOfTheWeek\"\\s*:\\s*([1-7])");
+        QStringList shown;
+        for (int i = 0; i < days.size(); ++i)
+            if (days.at(i).toInt() >= 1 && days.at(i).toInt() <= 7)
+                shown << names[days.at(i).toInt() - 1];
+        if (!shown.isEmpty())
+            text += " on " + shown.join(", ");
+    }
+    const QStringList dates = numbersIn(icField(rule, "DaysOfTheMonth"), "([1-9][0-9]?)(?![0-9])");
+    if (unit == 2 && !dates.isEmpty() && !QByteArray::fromBase64(icField(rule, "DaysOfTheMonth").toString().toLatin1()).contains('-'))
+        text += " on day " + dates.join(", ");
+    return text;
+}
+
 IcItem icParseReminder(const QVariantMap &record)
 {
     IcItem r;
@@ -218,6 +263,8 @@ IcItem icParseReminder(const QVariantMap &record)
     r.text = document(record, "NotesDocument", &r);
     if (r.title.isEmpty())
         r.title = r.readable ? "(no title)" : "(could not be read)";
+    if (!icField(record, "RecurrenceRuleIDs").toList().isEmpty())
+        r.repeats = "Repeats"; // the rule itself is a record of its own
     const QVariant due = icField(record, "DueDate");
     if (due.isValid() && !due.isNull()) {
         const QDateTime utc = QDateTime::fromMSecsSinceEpoch(qint64(due.toDouble())).toUTC();

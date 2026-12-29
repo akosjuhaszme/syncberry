@@ -593,6 +593,8 @@ bool IcClient::fetchReminders(const IcJob &job, IcResult *result)
             const QVariantList records = r.json.value("records").toList();
             for (int i = 0; i < records.size(); ++i) {
                 const QVariantMap m = records.at(i).toMap();
+                if (m.value("recordType").toString() == "RecurrenceRule" && !icField(m, "Deleted").toInt())
+                    result->repeats.insert(icReference(m, "Reminder"), icRepeats(m));
                 if (m.value("recordType").toString() != "Reminder")
                     continue;
                 IcItem item = icParseReminder(m);
@@ -740,6 +742,10 @@ IcResult IcClient::fetch(const IcJob &job)
     const Outcome o = open();
     if (o == Ok) {
         if (fetchReminders(job, &result) || !result.signInAgain) {
+            // Only now, because a rule may come on a later page than its reminder.
+            for (int i = 0; i < result.items.size(); ++i)
+                if (result.repeats.contains(result.items.at(i).record))
+                    result.items[i].repeats = result.repeats.value(result.items.at(i).record);
             const QString first = result.error;
             result.error.clear();
             if (job.notes)
