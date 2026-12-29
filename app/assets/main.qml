@@ -43,6 +43,12 @@ NavigationPane {
                 onTriggered: sync.restoreDeleted()
             },
             ActionItem {
+                title: qsTr("Save a copy of Remember")
+                ActionBar.placement: ActionBarPlacement.InOverflow
+                enabled: !sync.busy
+                onTriggered: sync.saveRemember()
+            },
+            ActionItem {
                 title: qsTr("Copy log")
                 ActionBar.placement: ActionBarPlacement.InOverflow
                 onTriggered: sync.copyLog()

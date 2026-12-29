@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "SyncController.h"
+#include "RememberExport.h"
 #include "MemoryLimit.h"
 #include "SyncLock.h"
 #include "Version.h"
@@ -712,6 +713,35 @@ void SyncController::sendPending()
     m_approved = m_pending;
     m_approvedNotion = m_pendingNotion;
     syncNow();
+}
+
+void SyncController::saveRemember()
+{
+    if (m_busy)
+        return;
+    const QDateTime now = QDateTime::currentDateTime();
+    int entries = 0, attachments = 0;
+    const QByteArray text = rememberExport(m_service, now, &entries, &attachments);
+    if (text.isEmpty()) {
+        append("Copy of Remember: nothing found to save.");
+        return;
+    }
+    const QString dir = "/accounts/1000/shared/documents/SyncBerry backup";
+    const QString name = now.toString("'remember-'yyyyMMdd-hhmmss'.txt'");
+    QFile file(dir + "/" + name + ".part");
+    if (!QDir().mkpath(dir) || !file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        append("Error: no access to Documents. Allow Shared Files for SyncBerry in Settings > Security and Privacy > Application Permissions.");
+        return;
+    }
+    const bool written = file.write(text) == text.size() && file.flush();
+    file.close();
+    if (!written || !file.rename(dir + "/" + name)) {
+        file.remove();
+        append("Error: the copy of Remember could not be written. Is the storage full?");
+        return;
+    }
+    append(QString("Copy of Remember saved: %1 entries, Documents/SyncBerry backup/%2").arg(entries).arg(name)
+           + (attachments > 0 ? QString(" (%1 attachments not included)").arg(attachments) : QString()));
 }
 
 void SyncController::restoreDeleted()

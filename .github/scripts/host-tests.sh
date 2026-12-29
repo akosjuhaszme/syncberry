@@ -19,6 +19,9 @@ g++ $flags tests/test_notion.cpp $src/NotionParse.cpp $src/NotionEdit.cpp $qt -o
 # shellcheck disable=SC2086
 g++ $flags -Itests/mock tests/test_icloudstore.cpp $src/IcloudStore.cpp $src/TickTickParse.cpp $qt -o "$out/icloudstore"
 "$out/icloudstore"
+# shellcheck disable=SC2086
+g++ $flags -Itests/mock tests/test_rememberexport.cpp $src/RememberExport.cpp $qt -o "$out/rememberexport"
+"$out/rememberexport"
 # Needs zlib (zlib1g-dev) and the Mbed TLS sources the app is built with.
 tls=${MBEDTLS_DIR:-app/3rdparty/mbedtls}
 if [ ! -e "$tls/library/bignum.c" ]; then

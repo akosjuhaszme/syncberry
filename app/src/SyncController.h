@@ -87,6 +87,8 @@ public:
     Q_INVOKABLE void disableWriteBack();
     Q_INVOKABLE void sendPending();
     Q_INVOKABLE void restoreDeleted();
+    // Everything in Remember into a text file in Documents/SyncBerry backup.
+    Q_INVOKABLE void saveRemember();
     Q_INVOKABLE void setToken(const QString &token);
     Q_INVOKABLE void clearToken();
     Q_INVOKABLE void setNotionToken(const QString &token);
