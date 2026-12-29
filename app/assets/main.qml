@@ -137,22 +137,23 @@ NavigationPane {
                 }
                 Container {
                     visible: sync.icloud == "code"
+                    onVisibleChanged: if (visible) appleCodeField.requestFocus()
                     Label {
-                        text: qsTr("Allow the sign-in on your iPhone, iPad or Mac and enter the six-digit code it shows, or ask for a text message:")
+                        text: qsTr("One more step: allow the sign-in on your iPhone, iPad or Mac, type the six-digit code it shows here, then tap Finish sign-in. Do not close SyncBerry until then:")
                         multiline: true
                     }
                     TextField {
                         id: appleCodeField
-                        hintText: "123456"
+                        hintText: qsTr("Six-digit code")
                         inputMode: TextFieldInputMode.NumbersAndPunctuation
                     }
                     Button {
-                        text: qsTr("Send code")
+                        text: qsTr("Finish sign-in")
                         enabled: !sync.busy
                         onClicked: { sync.icloudSubmitCode(appleCodeField.text); appleCodeField.text = "" }
                     }
                     Button {
-                        text: qsTr("Text me a code instead")
+                        text: qsTr("No code? Get a text message")
                         enabled: !sync.busy
                         onClicked: sync.icloudSendSms()
                     }

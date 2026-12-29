@@ -45,7 +45,7 @@ For Notion (optional, also works without TickTick):
 
 For Apple Reminders and Notes (optional, also works alone):
 
-1. Enter your Apple Account and its normal password in SyncBerry, then the six-digit code your Apple device shows. No server is involved: the phone talks to Apple directly.
+1. Enter your Apple Account and its normal password in SyncBerry, then the six-digit code your Apple device shows (tap **Finish sign-in**). Keep the app open until then. No server is involved: the phone talks to Apple directly.
 2. The password is not stored. Apple ends the session from time to time, then you sign in again.
 
 Apple offers no official interface for this. SyncBerry uses the web services behind icloud.com, so a change at Apple can break it at any time. It does not work with Advanced Data Protection.
