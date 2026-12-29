@@ -203,9 +203,9 @@ struct FakeApple : public IcTransport {
                               + ",{\"recordName\":\"Reminder/MISSING\",\"serverErrorCode\":\"NOT_FOUND\"}"
                                 ",{\"recordName\":\"Reminder/ODD\",\"serverErrorCode\":\"TRY_AGAIN_LATER\"}]}");
             if (b.contains("\"Lists\""))
-                return answer(200, "", "{\"records\":[{\"recordName\":\"List/L1\",\"recordType\":\"List\",\"fields\":{\"Name\":{\"value\":\"Home\",\"type\":\"STRING\"}}},"
+                return answer(200, "", "{\"records\":[{\"recordName\":\"List/L1\",\"recordType\":\"List\",\"fields\":{\"Name\":{\"value\":\"Home\",\"type\":\"STRING\"}}},{\"recordName\":\"List/L2\",\"recordType\":\"List\",\"fields\":{\"Name\":{\"value\":\"Errands\",\"type\":\"STRING\"}}},"
                               "{\"recordName\":\"List/L2\",\"recordType\":\"List\",\"fields\":{\"Deleted\":{\"value\":1}}}]}");
-            CHECK(b.contains("\"includeCompleted\"") && b.contains("List/L1"));
+            CHECK(b.contains("\"includeCompleted\"") && (b.contains("List/L1") || b.contains("List/L2")));
             if (!b.contains("continuationMarker"))
                 return answer(200, "", "{\"continuationMarker\":\"m1\",\"records\":[" + reminder("A", ",\"DueDate\":{\"value\":1735862400000},\"TimeZone\":{\"value\":\"Europe/Budapest\"}")
                               + ",{\"recordName\":\"Alarm/1\",\"recordType\":\"Alarm\",\"fields\":{}}]}");
@@ -261,7 +261,8 @@ static void testClient()
     IcResult r = IcClient(&apple, state).fetch(job);
     CHECK(r.error.isEmpty() && !r.signInAgain);
     CHECK(r.reminders == 2 && r.notes == 3 && r.locked == 1 && r.unreadable == 0 && r.waiting == 0);
-    CHECK(r.lists.size() == 1 && r.lists.value("List/L1") == "Home");
+    CHECK(r.lists.size() == 2 && r.lists.value("List/L1") == "Home");
+    CHECK(r.empty == QStringList("Errands"));
     CHECK(item(r, "Reminder/A") && item(r, "Reminder/A")->title == "Fixture Reminder" && item(r, "Reminder/A")->list == "List/L1");
     CHECK(item(r, "Reminder/A")->due.toMSecsSinceEpoch() == 1735862400000LL);
     CHECK(item(r, "Reminder/B")->due == QDateTime(QDate(2025, 1, 3), QTime(0, 0)));

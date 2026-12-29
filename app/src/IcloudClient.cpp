@@ -576,6 +576,7 @@ bool IcClient::fetchReminders(const IcJob &job, IcResult *result)
         filters << filter("List", "REFERENCE", pair("recordName", open.at(l), "action", QString("VALIDATE")))
                 << filter("includeCompleted", "INT64", 0) << filter("LookupValidatingReference", "INT64", 1);
         marker.clear();
+        const int before = result->reminders;
         for (int page = 0; page < kMaxPages; ++page) {
             if (!timeLeft(job)) {
                 result->error = "Reading the reminders took too long.";
@@ -612,6 +613,8 @@ bool IcClient::fetchReminders(const IcJob &job, IcResult *result)
             if (marker.isEmpty())
                 break;
         }
+        if (result->reminders == before)
+            result->empty << result->lists.value(open.at(l));
     }
 
     // What is on the phone but not open any more: completed, deleted or moved.

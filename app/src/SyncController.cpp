@@ -1315,6 +1315,8 @@ void SyncController::onIcloudFetched()
         append(log.trimmed());
     if (r.error.isEmpty() || r.reminders || r.notes)
         routine(QString("iCloud: %1 open reminders in %2 lists, %3 notes.").arg(r.reminders).arg(r.lists.size()).arg(r.notes));
+    if (!r.empty.isEmpty())
+        routine("No open reminders in: " + r.empty.join(", ") + ".");
     if (r.locked)
         routine(QString("%1 locked notes are left out.").arg(r.locked));
     if (r.unreadable)
