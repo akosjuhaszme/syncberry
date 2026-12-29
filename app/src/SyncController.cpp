@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "SyncController.h"
+#include "MemoryLimit.h"
 #include "SyncLock.h"
 #include "Version.h"
 
@@ -307,7 +308,7 @@ void SyncController::syncInBackground()
     else if (!isDue() && m_settings.value("timerStep", interval(m_settings)).toInt() >= interval(m_settings))
         append(QString::fromUtf8("Background program started and skipped the sync, there was one recently."));
     if (connected && isDue()) {
-        append(QString::fromUtf8("Background program started."));
+        append(QString::fromUtf8("Background program started (%1).").arg(memoryLimitText()));
         syncNow();
     }
     if (!m_busy)
