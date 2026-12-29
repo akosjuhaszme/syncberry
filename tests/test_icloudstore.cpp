@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: MIT
+// iCloud items written into a fake Remember (tests/mock/bb/pim/notebook).
+#include "IcloudStore.h"
+#include "RememberStore.h"
+#include "check.h"
+
+#include <QCoreApplication>
+#include <QTemporaryDir>
+
+using namespace bb::pim::notebook;
+
+QString rememberPlainText(const NotebookEntry &entry) { return entry.description().text(); }
+
+static IcItem reminder(const char *record, const char *list, const char *title)
+{
+    IcItem i;
+    i.record = QString("Reminder/") + record;
+    i.list = QString("List/") + list;
+    i.title = title;
+    i.text = "text";
+    i.stamp = "s1";
+    return i;
+}
+
+struct Phone {
+    NotebookService remember;
+    IcloudStore store;
+    QString log;
+    Phone() : store(&remember) { QSettings().clear(); }
+    int sync(const IcItem &item)
+    {
+        IcResult r;
+        r.lists.insert("List/L1", "Home");
+        r.lists.insert("List/L2", "Work");
+        r.items << item;
+        log.clear();
+        store.checkPhone(&log);
+        return store.apply(r, &log);
+    }
+    QString folderOf(const char *title) const
+    {
+        foreach (const NotebookEntry &e, remember.entries)
+            if (e.title() == title)
+                return remember.notebook(e.parentNotebookId()).name();
+        return QString();
+    }
+};
+
+static void testMove()
+{
+    Phone p;
+    IcItem milk = reminder("A", "L1", "Milk");
+    milk.due = QDateTime(QDate(2026, 12, 30), QTime(9, 0));
+    CHECK(p.sync(milk) == 0 && p.sync(reminder("B", "L1", "Bread")) == 0);
+    CHECK(p.remember.entries.size() == 2 && p.folderOf("Milk") == "iCloud: Home");
+
+    milk.list = "List/L2";
+    milk.stamp = "s2";
+    CHECK(p.sync(milk) == 0);
+    CHECK(p.remember.entries.size() == 2 && p.folderOf("Milk") == "iCloud: Work" && p.folderOf("Bread") == "iCloud: Home");
+    CHECK(p.log.contains("Moved to another folder, as in iCloud: Milk"));
+    // Nothing more to do next time, and the entry is still the same reminder.
+    const QMap<QString, NotebookEntry> before = p.remember.entries;
+    CHECK(p.sync(milk) == 0 && p.log.isEmpty() && p.remember.entries.keys() == before.keys());
+    milk.title = "Oat milk";
+    CHECK(p.sync(milk) == 0);
+    CHECK(p.remember.entries.size() == 2 && p.folderOf("Oat milk") == "iCloud: Work");
+    milk.gone = true;
+    CHECK(p.sync(milk) == 0 && p.remember.entries.size() == 1);
+}
+
+static void testMoveKeepsEdits()
+{
+    Phone p;
+    IcItem a = reminder("A", "L1", "Milk");
+    CHECK(p.sync(a) == 0);
+    NotebookEntry e = p.remember.entries.values().first();
+    NotebookEntryDescription d;
+    d.setText("edited here");
+    e.setDescription(d);
+    e.setStatus(NotebookEntryStatus::Completed);
+    e.setReminderTime(QDateTime(QDate(2026, 12, 30), QTime(8, 0)));
+    p.remember.updateNotebookEntry(e, e.parentNotebookId());
+    a.list = "List/L2";
+    CHECK(p.sync(a) == 0 && p.remember.entries.size() == 1);
+    e = p.remember.entries.values().first();
+    CHECK(p.folderOf("Milk") == "iCloud: Work" && e.description().text() == "edited here");
+    CHECK(e.status() == NotebookEntryStatus::Completed && e.reminderTime().isValid());
+    CHECK(p.store.editedHere() == 1); // still known as an edit made here
+}
+
+static void testNoMove()
+{
+    // The user's own move is kept, also when the lists change later.
+    Phone p;
+    IcItem a = reminder("A", "L1", "Milk");
+    CHECK(p.sync(a) == 0);
+    NotebookEntry &e = p.remember.entries.first();
+    e.m_parent = p.remember.defaultNotebook().id();
+    a.list = "List/L2";
+    CHECK(p.sync(a) == 0 && p.remember.entries.first().parentNotebookId().toString() == "1");
+
+    // With attachments it stays, and that is said once.
+    Phone q;
+    a = reminder("A", "L1", "Milk");
+    CHECK(q.sync(a) == 0);
+    q.remember.entries.first().m_attachments << 1;
+    a.list = "List/L2";
+    CHECK(q.sync(a) == 0 && q.folderOf("Milk") == "iCloud: Home" && q.log.contains("attachments"));
+    CHECK(q.sync(a) == 0 && q.log.isEmpty());
+
+    // If Remember refuses the new entry, the old one stays and the next sync tries again.
+    Phone r;
+    a = reminder("A", "L1", "Milk");
+    CHECK(r.sync(a) == 0 && r.sync(reminder("B", "L2", "Bread")) == 0);
+    a.list = "List/L2";
+    r.remember.refuseAdds = true;
+    CHECK(r.sync(a) == 1 && r.folderOf("Milk") == "iCloud: Home" && r.remember.entries.size() == 2);
+    r.remember.refuseAdds = false;
+    CHECK(r.sync(a) == 0 && r.folderOf("Milk") == "iCloud: Work" && r.remember.entries.size() == 2);
+}
+
+static void testUpgrade()
+{
+    // An entry written before 0.8.3 does not know its list: only its folder tells.
+    Phone p;
+    IcItem a = reminder("A", "L1", "Milk");
+    CHECK(p.sync(a) == 0);
+    QSettings s;
+    QVariantMap base = s.value("icBase/Reminder_A").toMap();
+    CHECK(base.value("list").toString() == "List_L1");
+    base.remove("list");
+    s.setValue("icBase/Reminder_A", base);
+    CHECK(p.sync(a) == 0 && p.log.isEmpty() && p.remember.entries.size() == 1);
+    base = s.value("icBase/Reminder_A").toMap();
+    base.remove("list");
+    s.setValue("icBase/Reminder_A", base);
+    a.list = "List/L2";
+    CHECK(p.sync(a) == 0 && p.folderOf("Milk") == "iCloud: Work" && p.remember.entries.size() == 1);
+}
+
+int main(int argc, char **argv)
+{
+    QTemporaryDir home;
+    QCoreApplication app(argc, argv);
+    QCoreApplication::setOrganizationName("test");
+    QCoreApplication::setApplicationName("icloudstore");
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, home.path());
+    testMove();
+    testMoveKeepsEdits();
+    testNoMove();
+    testUpgrade();
+    return result("icloudstore");
+}

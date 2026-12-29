@@ -23,6 +23,7 @@ static const int kReminderPage = 50;  // small, the background program has 10 MB
 static const int kNotePage = 100;
 static const int kNoteBatch = 10;     // notes read at once
 static const int kMaxPages = 40;
+static const char *const kNotesFirst = "notes"; // IcJob::from, IcResult::next
 static const int kMaxText = 20000;    // characters of one note
 
 static QByteArray base64(const std::string &s)
@@ -547,8 +548,8 @@ bool IcClient::fetchReminders(const IcJob &job, IcResult *result)
     QString marker;
     for (int page = 0; page < kMaxPages; ++page) {
         if (!timeLeft(job)) {
-            result->error = "Reading the reminder lists took too long.";
-            return false;
+            result->late = true;
+            return true;
         }
         QVariantMap body = pair("query", pair("recordType", QString("Lists")), "zoneID", zoneId("Reminders"));
         body.insert("resultsLimit", kReminderPage);
@@ -570,17 +571,25 @@ bool IcClient::fetchReminders(const IcJob &job, IcResult *result)
             break;
     }
 
+    // Begins where the last sync ran out of time, or the last lists would never get their turn.
+    for (int i = open.indexOf(job.from); i > 0; --i)
+        open << open.takeFirst();
+
     QSet<QString> seen;
     for (int l = 0; l < open.size(); ++l) {
         QVariantList filters;
         filters << filter("List", "REFERENCE", pair("recordName", open.at(l), "action", QString("VALIDATE")))
                 << filter("includeCompleted", "INT64", 0) << filter("LookupValidatingReference", "INT64", 1);
         marker.clear();
-        const int before = result->reminders;
+        const int before = result->reminders, itemsBefore = result->items.size();
         for (int page = 0; page < kMaxPages; ++page) {
             if (!timeLeft(job)) {
-                result->error = "Reading the reminders took too long.";
-                return false;
+                result->late = true;
+                result->next = open.at(l);
+                // Not half a list: the repetition of a reminder can be on a later page.
+                result->items.erase(result->items.begin() + itemsBefore, result->items.end());
+                result->reminders = before;
+                return true;
             }
             QVariantMap body = pair("query", pair("recordType", QString("reminderList"), "filterBy", filters),
                                     "zoneID", zoneId("Reminders"));
@@ -625,8 +634,10 @@ bool IcClient::fetchReminders(const IcJob &job, IcResult *result)
         if (it.key().startsWith("Reminder/") && !seen.contains(it.key()))
             rest << it.key();
     for (int from = 0; from < rest.size(); from += kReminderPage) {
-        if (!timeLeft(job))
-            break; // the next sync looks again
+        if (!timeLeft(job)) {
+            result->late = true; // the next sync looks again
+            break;
+        }
         QVariantList records;
         if (!lookup(kReminders, "Reminders", rest.mid(from, kReminderPage), QStringList(), result, &records))
             return false;
@@ -658,7 +669,13 @@ bool IcClient::fetchNotes(const IcJob &job, IcResult *result)
     QStringList wanted;
     QSet<QString> seen;
     QString marker;
-    for (int page = 0; page < kMaxPages && timeLeft(job); ++page) {
+    for (int page = 0; page < kMaxPages; ++page) {
+        if (!timeLeft(job)) {
+            result->late = true;
+            // After two attempts in a row the reminders get their turn again.
+            result->next = job.from == kNotesFirst ? QString() : QString(kNotesFirst);
+            break;
+        }
         QVariantMap body = pair("query", search, "zoneID", zoneId("Notes"));
         body.insert("desiredKeys", keys);
         body.insert("resultsLimit", kNotePage);
@@ -699,6 +716,8 @@ bool IcClient::fetchNotes(const IcJob &job, IcResult *result)
     for (int from = 0; from < wanted.size(); from += kNoteBatch) {
         if (!timeLeft(job)) {
             result->waiting = wanted.size() - from;
+            if (result->next.isEmpty() && job.from != kNotesFirst)
+                result->next = kNotesFirst;
             break;
         }
         QVariantList records;
@@ -741,18 +760,30 @@ IcResult IcClient::fetch(const IcJob &job)
     IcResult result;
     const Outcome o = open();
     if (o == Ok) {
-        if (fetchReminders(job, &result) || !result.signInAgain) {
+        const bool notesFirst = job.notes && job.from == kNotesFirst;
+        QString first;
+        if (notesFirst) {
+            fetchNotes(job, &result);
+            first = result.error;
+            result.error.clear();
+        }
+        if (!result.signInAgain && (fetchReminders(job, &result) || !result.signInAgain)) {
             // Only now, because a rule may come on a later page than its reminder.
             for (int i = 0; i < result.items.size(); ++i)
                 if (result.repeats.contains(result.items.at(i).record))
                     result.items[i].repeats = result.repeats.value(result.items.at(i).record);
-            const QString first = result.error;
-            result.error.clear();
-            if (job.notes)
+            if (job.notes && !notesFirst) {
+                first = result.error;
+                result.error.clear();
+                // Reminders that ran out of time go on first next time, whatever the notes say.
+                const QString next = result.next;
                 fetchNotes(job, &result);
-            if (!first.isEmpty())
-                result.error = result.error.isEmpty() ? first : first + "\n" + result.error;
+                if (!next.isEmpty())
+                    result.next = next;
+            }
         }
+        if (!first.isEmpty())
+            result.error = result.error.isEmpty() ? first : first + "\n" + result.error;
     } else {
         result.signInAgain = o == SignInAgain;
         result.error = o == SignInAgain ? QString("Apple ended the session.") : m_error;

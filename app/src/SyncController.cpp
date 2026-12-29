@@ -27,7 +27,7 @@ static const unsigned kRetryDelay = 2; // seconds
 static const int kNotionBudget = 5 * 60 * 1000;
 static const int kNotionBackgroundBudget = 30 * 1000;
 static const int kIcloudBudget = 5 * 60 * 1000;
-static const int kIcloudBackgroundBudget = 25 * 1000;
+static const int kIcloudBackgroundBudget = 35 * 1000;
 
 static const int kMaxUnapproved = 5;
 static const int kMaxDeletes = 3;
@@ -1292,6 +1292,7 @@ void SyncController::syncIcloud(bool ok)
     job.state = loadIcloud();
     job.notes = icloudNotes();
     job.budgetMs = m_mode == Background ? kIcloudBackgroundBudget : kIcloudBudget;
+    job.from = m_settings.value("icloudNext").toString();
     m_icloud.fillJob(&job);
     if (job.known.isEmpty() && m_mode != Background)
         append("The first time can take up to five minutes. Keep SyncBerry open.");
@@ -1321,6 +1322,12 @@ void SyncController::onIcloudFetched()
         routine(QString("%1 locked notes are left out.").arg(r.locked));
     if (r.unreadable)
         append(QString("%1 iCloud entries could not be read.").arg(r.unreadable));
+    if (r.next.isEmpty())
+        m_settings.remove("icloudNext");
+    else
+        m_settings.setValue("icloudNext", r.next);
+    if (r.late)
+        append("iCloud: the time was up before everything was read. The next sync goes on from there.");
     if (r.waiting)
         append(QString("%1 more iCloud notes come with the next sync.").arg(r.waiting));
     const int edited = m_icloud.editedHere();
