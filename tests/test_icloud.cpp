@@ -8,6 +8,7 @@
 #include <bb/data/JsonDataAccess>
 #include <psa/crypto.h>
 #include <stdlib.h>
+#include <unistd.h>
 #include <zlib.h>
 
 static std::string unhex(const char *hex)
@@ -115,7 +116,9 @@ struct FakeApple : public IcTransport {
     bool deviceTrusted, badCookies, ended, unknownList;
     QStringList calls;
     QByteArray lastQuery;
-    FakeApple() : deviceTrusted(false), badCookies(false), ended(false), unknownList(false) {}
+    int slowMs;        // how long the first page of a list takes
+    QString firstList; // the list asked for first
+    FakeApple() : deviceTrusted(false), badCookies(false), ended(false), unknownList(false), slowMs(0) {}
 
     static TlsHttpResult answer(int status, const char *headers, const QByteArray &body)
     {
@@ -205,6 +208,9 @@ struct FakeApple : public IcTransport {
             if (b.contains("\"Lists\""))
                 return answer(200, "", "{\"records\":[{\"recordName\":\"List/L1\",\"recordType\":\"List\",\"fields\":{\"Name\":{\"value\":\"Home\",\"type\":\"STRING\"}}},{\"recordName\":\"List/L3\",\"recordType\":\"List\",\"fields\":{\"Name\":{\"value\":\"Errands\",\"type\":\"STRING\"}}},"
                               "{\"recordName\":\"List/L2\",\"recordType\":\"List\",\"fields\":{\"Deleted\":{\"value\":1}}}]}");
+            if (firstList.isEmpty())
+                firstList = b.contains("List/L1") ? "List/L1" : "List/L3";
+            usleep(slowMs * 1000);
             CHECK(b.contains("\"includeCompleted\"") && (b.contains("List/L1") || b.contains("List/L3")));
             if (!b.contains("continuationMarker"))
                 return answer(200, "", "{\"continuationMarker\":\"m1\",\"records\":[" + reminder("A", ",\"DueDate\":{\"value\":1735862400000},\"TimeZone\":{\"value\":\"Europe/Budapest\"}")
@@ -276,6 +282,32 @@ static void testClient()
     CHECK(item(r, "TRASH")->gone && !item(r, "SAME") && !item(r, "LOCK"));
     const QString text = QString::fromUtf8("\xE2\x98\x91 tej\n\xE2\x98\x90 keny\xC3\xA9r\nk\xC3\xA9p [attachment]");
     CHECK(item(r, "N1")->title == "Lista" && item(r, "N1")->text == text && item(r, "N2")->text == text);
+
+    // Out of time is no error, and the next sync begins with what was left out.
+    IcJob slow;
+    slow.state = state;
+    slow.known.insert("SAME", "1735776000000");
+    slow.budgetMs = 1000;
+    apple.slowMs = 1100;
+    r = IcClient(&apple, state).fetch(slow);
+    CHECK(r.error.isEmpty() && r.late && r.next == "List/L1" && r.reminders == 0 && r.items.isEmpty());
+    apple.slowMs = 0;
+    apple.firstList.clear();
+    slow.budgetMs = 60000;
+    slow.from = "List/L3";
+    apple.calls.clear();
+    r = IcClient(&apple, state).fetch(slow);
+    CHECK(r.error.isEmpty() && !r.late && r.next.isEmpty() && r.reminders == 2 && r.notes == 3);
+    CHECK(apple.firstList == "List/L3");
+    slow.from = "List/GONE"; // deleted meanwhile
+    r = IcClient(&apple, state).fetch(slow);
+    CHECK(!r.late && r.reminders == 2);
+    slow.from = "notes";
+    r = IcClient(&apple, state).fetch(slow);
+    CHECK(!r.late && r.reminders == 2 && r.notes == 3 && item(r, "Reminder/A")->repeats == "Repeats every week on Mon");
+    slow.budgetMs = 0;
+    r = IcClient(&apple, state).fetch(slow);
+    CHECK(r.late && r.next.isEmpty() && r.error.isEmpty()); // the reminders' turn
 
     job.notes = false;
     apple.calls.clear();

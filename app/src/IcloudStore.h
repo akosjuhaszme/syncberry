@@ -34,6 +34,7 @@ private:
     bool write(const IcItem &item, const bb::pim::notebook::NotebookId &folder, QString *log);
     bool remove(const QString &key, QString *log);
     void forget(const QString &key);
+    bool followList(const IcItem &item, const bb::pim::notebook::NotebookId &folder, QString *log);
     void save(const QString &key, const bb::pim::notebook::NotebookEntry &entry, const QVariantMap &from);
 
     bb::pim::notebook::NotebookService *m_service;

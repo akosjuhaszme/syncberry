@@ -24,6 +24,7 @@ struct IcJob {
     QSet<QString> skip;           // deleted on the phone
     bool notes;                   // notes too, not only reminders
     int budgetMs;                 // starts no further request after this time
+    QString from;                 // IcResult::next of the last sync: where to begin
     IcJob() : notes(true), budgetMs(0) {}
 };
 
@@ -37,9 +38,11 @@ struct IcResult {
     int locked;                   // notes locked with a password, never read
     int unreadable;
     int waiting;                  // left for the next sync
+    bool late;                    // the time was up before everything was read, which is no error
+    QString next;                 // then: the list to begin with next time, or "notes"
     bool signInAgain;
     QString error;
-    IcResult() : reminders(0), notes(0), locked(0), unreadable(0), waiting(0), signInAgain(false) {}
+    IcResult() : reminders(0), notes(0), locked(0), unreadable(0), waiting(0), late(false), signInAgain(false) {}
 };
 
 // Apple has no public interface for Reminders and Notes, so this uses the web

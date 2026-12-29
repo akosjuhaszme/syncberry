@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: MIT
+// A small Remember for the host tests: only what IcloudStore uses. Like the phone's, it gives
+// the id of a deleted entry to the next new one.
+#ifndef MOCK_NOTEBOOKSERVICE
+#define MOCK_NOTEBOOKSERVICE
+
+#include <QDateTime>
+#include <QList>
+#include <QMap>
+#include <QString>
+
+namespace bb { namespace pim { namespace notebook {
+
+struct NotebookId {
+    QString id;
+    NotebookId() {}
+    explicit NotebookId(const QString &s) : id(s) {}
+    QString toString() const { return id; }
+    bool isValid() const { return !id.isEmpty(); }
+    int accountKey() const { return 1; }
+};
+struct NotebookEntryId {
+    QString id;
+    NotebookEntryId() {}
+    explicit NotebookEntryId(const QString &s) : id(s) {}
+    QString toString() const { return id; }
+};
+struct NotebookEntryStatus { enum Type { NotActionable, NotCompleted, Completed }; };
+struct NotebookServiceResult { enum Type { Success, Fail }; };
+
+struct NotebookEntryDescription {
+    QString t;
+    void setText(const QString &s) { t = s; }
+    QString text() const { return t; }
+};
+
+class NotebookEntry
+{
+public:
+    NotebookEntry() : m_status(NotebookEntryStatus::NotCompleted) {}
+    bool isValid() const { return !m_id.id.isEmpty(); }
+    NotebookEntryId id() const { return m_id; }
+    NotebookId parentNotebookId() const { return m_parent; }
+    QString title() const { return m_title; }
+    void setTitle(const QString &s) { m_title = s; }
+    NotebookEntryDescription description() const { return m_description; }
+    void setDescription(const NotebookEntryDescription &d) { m_description = d; }
+    NotebookEntryStatus::Type status() const { return m_status; }
+    void setStatus(NotebookEntryStatus::Type s) { m_status = s; }
+    QDateTime dueDateTime() const { return m_due; }
+    void setDueDateTime(const QDateTime &d) { m_due = d; }
+    void resetDueDateTime() { m_due = QDateTime(); }
+    QDateTime reminderTime() const { return m_reminder; }
+    void setReminderTime(const QDateTime &d) { m_reminder = d; }
+    QDateTime creationDateTime() const { return m_created; }
+    QList<int> attachments() const { return m_attachments; }
+
+    NotebookEntryId m_id;
+    NotebookId m_parent;
+    QString m_title;
+    NotebookEntryDescription m_description;
+    NotebookEntryStatus::Type m_status;
+    QDateTime m_due, m_reminder, m_created;
+    QList<int> m_attachments;
+};
+
+struct Notebook {
+    NotebookId m_id;
+    QString m_name;
+    bool isValid() const { return m_id.isValid(); }
+    NotebookId id() const { return m_id; }
+    QString name() const { return m_name; }
+    void setName(const QString &n) { m_name = n; }
+};
+
+struct NotebookEntryFilter {
+    NotebookId parent;
+    void setParentNotebookId(const NotebookId &id) { parent = id; }
+};
+
+class NotebookService
+{
+public:
+    NotebookService() : refuseAdds(false), m_clock(QDate(2026, 12, 1), QTime(8, 0)), m_nextBook(3)
+    {
+        books["1"].m_id = NotebookId("1");
+        books["2"].m_id = NotebookId("2");
+    }
+    Notebook defaultNotebook() const { return books["1"]; }
+    Notebook defaultNotesNotebook() const { return books["2"]; }
+    Notebook notebook(const NotebookId &id) const { return books.value(id.id); }
+    QList<Notebook> notebooks() const { return books.values(); }
+    NotebookServiceResult::Type addNotebook(Notebook *n, int)
+    {
+        n->m_id = NotebookId(QString::number(m_nextBook++));
+        books[n->m_id.id] = *n;
+        return NotebookServiceResult::Success;
+    }
+    void updateNotebook(const Notebook &n) { books[n.m_id.id] = n; }
+    NotebookEntry notebookEntry(const NotebookEntryId &id) const { return entries.value(id.id); }
+    QList<NotebookEntry> notebookEntries(const NotebookEntryFilter &f) const
+    {
+        QList<NotebookEntry> list;
+        foreach (const NotebookEntry &e, entries)
+            if (e.m_parent.id == f.parent.id)
+                list << e;
+        return list;
+    }
+    NotebookServiceResult::Type addNotebookEntry(NotebookEntry *e, const NotebookId &folder)
+    {
+        if (refuseAdds)
+            return NotebookServiceResult::Fail;
+        int id = 1;
+        while (entries.contains(QString::number(id)))
+            ++id;
+        e->m_id = NotebookEntryId(QString::number(id));
+        e->m_parent = folder;
+        m_clock = m_clock.addSecs(60);
+        e->m_created = m_clock;
+        entries[e->m_id.id] = *e;
+        return NotebookServiceResult::Success;
+    }
+    NotebookServiceResult::Type updateNotebookEntry(const NotebookEntry &e, const NotebookId &folder)
+    {
+        if (!entries.contains(e.m_id.id) || folder.id != e.m_parent.id)
+            return NotebookServiceResult::Fail;
+        entries[e.m_id.id] = e;
+        return NotebookServiceResult::Success;
+    }
+    NotebookServiceResult::Type deleteNotebookEntry(const NotebookEntryId &id)
+    {
+        return entries.remove(id.id) ? NotebookServiceResult::Success : NotebookServiceResult::Fail;
+    }
+
+    QMap<QString, Notebook> books;
+    QMap<QString, NotebookEntry> entries;
+    bool refuseAdds;
+
+private:
+    QDateTime m_clock;
+    int m_nextBook;
+};
+
+} } }
+
+#endif

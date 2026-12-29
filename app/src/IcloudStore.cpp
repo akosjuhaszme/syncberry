@@ -16,7 +16,8 @@ static const char *kCopySuffix = " (phone version)";
 
 // Settings, where <key> is the CloudKit record name with '_' for '/':
 // "icEntry/<key>" = entry id, "icHidden/<key>" = deleted on the phone,
-// "icFolder/<key of the list>" = folder id, "icBase/<key>" = what SyncBerry wrote last.
+// "icFolder/<key of the list>" = folder id, "icBase/<key>" = what SyncBerry wrote last
+// ("list" = key of the reminder's list; missing in entries written before 0.8.3).
 
 static QString keyOf(const QString &record)
 {
@@ -187,9 +188,60 @@ NotebookId IcloudStore::folderFor(const QString &list, const QString &name, QStr
     return nb.id();
 }
 
+// A reminder moved to another list in iCloud goes to that list's folder. Remember may refuse to
+// move an entry or give it a new id, so a copy is written there first, then the old one is
+// deleted. Edits made on the phone go along. An entry the user moved out of its folder stays put.
+bool IcloudStore::followList(const IcItem &item, const NotebookId &folder, QString *log)
+{
+    const QString key = keyOf(item.record), list = keyOf(item.list);
+    QVariantMap base = m_settings.value("icBase/" + key).toMap();
+    if (base.value("list").toString() == list)
+        return true;
+    const NotebookEntry entry = entryOf(key);
+    if (!isOurs(entry, base))
+        return true;
+    const QString here = entry.parentNotebookId().toString();
+    bool moved = false;
+    const QStringList lists = keysOf("icFolder");
+    for (int i = 0; i < lists.size() && here != folder.toString(); ++i)
+        moved = moved || m_settings.value("icFolder/" + lists.at(i)).toString() == here;
+    if (moved && !entry.attachments().isEmpty()) {
+        *log += QString("Moved to another list in iCloud, stays in its folder because it has attachments: %1\n").arg(entry.title());
+        moved = false;
+    }
+    if (moved) {
+        NotebookEntry copy;
+        copy.setTitle(entry.title());
+        copy.setDescription(entry.description());
+        copy.setStatus(entry.status());
+        if (entry.dueDateTime().isValid())
+            copy.setDueDateTime(entry.dueDateTime());
+        if (entry.reminderTime().isValid())
+            copy.setReminderTime(entry.reminderTime());
+        const NotebookServiceResult::Type r = m_service->addNotebookEntry(&copy, folder);
+        if (r != NotebookServiceResult::Success) {
+            *log += QString("Error (%1) moving to another folder: %2\n").arg(int(r)).arg(entry.title());
+            return false;
+        }
+        const NotebookEntry written = m_service->notebookEntry(copy.id());
+        base.insert("created", ttFormatDate((written.isValid() ? written : copy).creationDateTime()));
+        m_settings.setValue("icEntry/" + key, copy.id().toString());
+        const NotebookEntryId old = entry.id();
+        if (m_service->deleteNotebookEntry(old) != NotebookServiceResult::Success && m_service->notebookEntry(old).isValid())
+            *log += QString("Moved, but the old entry could not be deleted: %1\n").arg(entry.title());
+        else
+            *log += QString("Moved to another folder, as in iCloud: %1\n").arg(entry.title());
+    }
+    base.insert("list", list);
+    m_settings.setValue("icBase/" + key, base);
+    return true;
+}
+
 bool IcloudStore::write(const IcItem &item, const NotebookId &folder, QString *log)
 {
     const QString key = keyOf(item.record);
+    if (!item.isNote && !item.completed && !followList(item, folder, log))
+        return false;
     QVariantMap base = m_settings.value("icBase/" + key).toMap();
     NotebookEntry entry = entryOf(key);
     const bool exists = isOurs(entry, base);
@@ -257,6 +309,8 @@ bool IcloudStore::write(const IcItem &item, const NotebookId &folder, QString *l
     from.insert("record", item.record);
     from.insert("stamp", item.stamp);
     from.insert("source", source);
+    if (!item.isNote)
+        from.insert("list", keyOf(item.list));
     save(key, written.isValid() ? written : entry, from);
     if (completed != item.completed) { // still an edit made here
         QVariantMap b = m_settings.value("icBase/" + key).toMap();
