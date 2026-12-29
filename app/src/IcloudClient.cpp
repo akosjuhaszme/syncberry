@@ -546,6 +546,10 @@ bool IcClient::fetchReminders(const IcJob &job, IcResult *result)
     QStringList open;
     QString marker;
     for (int page = 0; page < kMaxPages; ++page) {
+        if (!timeLeft(job)) {
+            result->error = "Reading the reminder lists took too long.";
+            return false;
+        }
         QVariantMap body = pair("query", pair("recordType", QString("Lists")), "zoneID", zoneId("Reminders"));
         body.insert("resultsLimit", kReminderPage);
         if (!marker.isEmpty())

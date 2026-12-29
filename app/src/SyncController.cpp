@@ -1293,6 +1293,8 @@ void SyncController::syncIcloud(bool ok)
     job.notes = icloudNotes();
     job.budgetMs = m_mode == Background ? kIcloudBackgroundBudget : kIcloudBudget;
     m_icloud.fillJob(&job);
+    if (job.known.isEmpty() && m_mode != Background)
+        append("The first time can take up to five minutes. Keep SyncBerry open.");
     QFutureWatcher<IcResult> *w = new QFutureWatcher<IcResult>(this);
     connect(w, SIGNAL(finished()), this, SLOT(onIcloudFetched()));
     w->setFuture(QtConcurrent::run(runIcloud, job, caFile()));
