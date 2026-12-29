@@ -521,8 +521,14 @@ void SyncController::icloudSubmitCode(const QString &code)
 {
     QString digits = code;
     digits.remove(' ');
-    if (!m_busy && !m_icloudSignIn.isEmpty() && !digits.isEmpty())
-        startIcloudSignIn(IcCode, digits);
+    if (m_busy || m_icloudSignIn.isEmpty())
+        return;
+    if (digits.isEmpty()) {
+        m_icloudMessage = "Type the six-digit code into the field first.";
+        emit tokenChanged();
+        return;
+    }
+    startIcloudSignIn(IcCode, digits);
 }
 
 void SyncController::icloudSendSms()
@@ -577,7 +583,13 @@ void SyncController::onIcloudSignIn()
         append(signedIn ? "iCloud: signed in." : "iCloud: " + m_icloudMessage);
     } else if (r.outcome == IcClient::NeedCode) {
         m_icloudSignIn = r.state;
-        append(r.error.isEmpty() ? "iCloud: Apple wants the six-digit code." : "iCloud: " + r.error);
+        if (r.error.isEmpty()) {
+            // "phone" is set once Apple has sent a text message; then only that code counts.
+            const bool texted = !r.state.value("phone").toMap().isEmpty();
+            m_icloudMessage = texted ? "Apple sent a text message. Enter the code from it; a code shown on a device does not work now."
+                                     : "Apple accepted the password and asked your devices. Waiting for the code.";
+        }
+        append("iCloud: " + m_icloudMessage);
     } else {
         if (!m_icloudSignIn.isEmpty())
             m_icloudSignIn = r.state; // a wrong code can be corrected
@@ -601,6 +613,7 @@ void SyncController::icloudSignOut()
     endIcloudSignIn();
     m_icloudMessage.clear();
     if (icloud().isEmpty()) { // only a sign-in was cancelled
+        append("iCloud: sign-in cancelled.");
         emit tokenChanged();
         return;
     }
@@ -1265,6 +1278,8 @@ void SyncController::syncIcloud(bool ok)
 {
     m_othersOk = ok;
     if (!hasIcloud()) {
+        if (!m_icloudSignIn.isEmpty())
+            append("iCloud: left out, the sign-in still needs the six-digit code.");
         done(ok);
         return;
     }
@@ -1278,6 +1293,8 @@ void SyncController::syncIcloud(bool ok)
     job.notes = icloudNotes();
     job.budgetMs = m_mode == Background ? kIcloudBackgroundBudget : kIcloudBudget;
     m_icloud.fillJob(&job);
+    if (job.known.isEmpty() && m_mode != Background)
+        append("The first time can take up to five minutes. Keep SyncBerry open.");
     QFutureWatcher<IcResult> *w = new QFutureWatcher<IcResult>(this);
     connect(w, SIGNAL(finished()), this, SLOT(onIcloudFetched()));
     w->setFuture(QtConcurrent::run(runIcloud, job, caFile()));
@@ -1298,6 +1315,8 @@ void SyncController::onIcloudFetched()
         append(log.trimmed());
     if (r.error.isEmpty() || r.reminders || r.notes)
         routine(QString("iCloud: %1 open reminders in %2 lists, %3 notes.").arg(r.reminders).arg(r.lists.size()).arg(r.notes));
+    if (!r.empty.isEmpty())
+        routine("No open reminders in: " + r.empty.join(", ") + ".");
     if (r.locked)
         routine(QString("%1 locked notes are left out.").arg(r.locked));
     if (r.unreadable)

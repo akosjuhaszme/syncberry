@@ -30,10 +30,11 @@ NavigationPane {
         ]
         actions: [
             ActionItem {
-                title: qsTr("Sync")
+                // While Apple waits for the code, the one button on the bar sends it.
+                title: sync.icloud == "code" ? qsTr("Finish sign-in") : qsTr("Sync")
                 ActionBar.placement: ActionBarPlacement.OnBar
-                enabled: sync.connected && !sync.busy
-                onTriggered: sync.syncNow()
+                enabled: (sync.connected || sync.icloud == "code") && !sync.busy
+                onTriggered: { if (sync.icloud == "code") codeBox.submit(); else sync.syncNow(); }
             },
             ActionItem {
                 title: qsTr("Bring back entries deleted here")
@@ -136,23 +137,28 @@ NavigationPane {
                     }
                 }
                 Container {
+                    id: codeBox
+                    function submit() { sync.icloudSubmitCode(appleCodeField.text); appleCodeField.text = "" }
                     visible: sync.icloud == "code"
+                    onVisibleChanged: if (visible) appleCodeField.requestFocus()
                     Label {
-                        text: qsTr("Allow the sign-in on your iPhone, iPad or Mac and enter the six-digit code it shows, or ask for a text message:")
+                        text: qsTr("One more step: allow the sign-in on your iPhone, iPad or Mac, type the six-digit code it shows here, then tap Finish sign-in. Do not close SyncBerry until then:")
                         multiline: true
                     }
                     TextField {
                         id: appleCodeField
-                        hintText: "123456"
+                        hintText: qsTr("Six-digit code")
                         inputMode: TextFieldInputMode.NumbersAndPunctuation
+                        input.submitKey: SubmitKey.Submit
+                        input.onSubmitted: codeBox.submit()
                     }
                     Button {
-                        text: qsTr("Send code")
+                        text: qsTr("Finish sign-in")
                         enabled: !sync.busy
-                        onClicked: { sync.icloudSubmitCode(appleCodeField.text); appleCodeField.text = "" }
+                        onClicked: codeBox.submit()
                     }
                     Button {
-                        text: qsTr("Text me a code instead")
+                        text: qsTr("No code? Get a text message")
                         enabled: !sync.busy
                         onClicked: sync.icloudSendSms()
                     }

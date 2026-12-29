@@ -30,6 +30,7 @@ struct IcJob {
 struct IcResult {
     QVariantMap state;
     QMap<QString, QString> lists; // record name -> name
+    QStringList empty;            // names of the lists without an open reminder
     QList<IcItem> items;          // reminders, and new or changed notes
     int reminders, notes;         // how many Apple has
     int locked;                   // notes locked with a password, never read
