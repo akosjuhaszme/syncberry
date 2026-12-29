@@ -203,9 +203,9 @@ struct FakeApple : public IcTransport {
                               + ",{\"recordName\":\"Reminder/MISSING\",\"serverErrorCode\":\"NOT_FOUND\"}"
                                 ",{\"recordName\":\"Reminder/ODD\",\"serverErrorCode\":\"TRY_AGAIN_LATER\"}]}");
             if (b.contains("\"Lists\""))
-                return answer(200, "", "{\"records\":[{\"recordName\":\"List/L1\",\"recordType\":\"List\",\"fields\":{\"Name\":{\"value\":\"Home\",\"type\":\"STRING\"}}},{\"recordName\":\"List/L2\",\"recordType\":\"List\",\"fields\":{\"Name\":{\"value\":\"Errands\",\"type\":\"STRING\"}}},"
+                return answer(200, "", "{\"records\":[{\"recordName\":\"List/L1\",\"recordType\":\"List\",\"fields\":{\"Name\":{\"value\":\"Home\",\"type\":\"STRING\"}}},{\"recordName\":\"List/L3\",\"recordType\":\"List\",\"fields\":{\"Name\":{\"value\":\"Errands\",\"type\":\"STRING\"}}},"
                               "{\"recordName\":\"List/L2\",\"recordType\":\"List\",\"fields\":{\"Deleted\":{\"value\":1}}}]}");
-            CHECK(b.contains("\"includeCompleted\"") && (b.contains("List/L1") || b.contains("List/L2")));
+            CHECK(b.contains("\"includeCompleted\"") && (b.contains("List/L1") || b.contains("List/L3")));
             if (!b.contains("continuationMarker"))
                 return answer(200, "", "{\"continuationMarker\":\"m1\",\"records\":[" + reminder("A", ",\"DueDate\":{\"value\":1735862400000},\"TimeZone\":{\"value\":\"Europe/Budapest\"}")
                               + ",{\"recordName\":\"Alarm/1\",\"recordType\":\"Alarm\",\"fields\":{}}]}");
