@@ -48,6 +48,10 @@ Build: `.github/workflows/remembersync.yml`. bb10-build compiles, and the BlackB
 - **Not supported:** security keys, Advanced Data Protection, accounts on Apple's servers for mainland China.
 - Code: `src/Icloud*`; facts about the web services come from pyicloud (MIT).
 
+## Copy of Remember
+
+⋮ > *Save a copy of Remember* writes every folder and entry (tasks and notes, title, due date, text) into one text file in `Documents/SyncBerry backup`. It is a safety copy to read or copy from; the app cannot load it back, and attachments are only counted. The file is not encrypted. It needs the *Shared Files* permission; syncing works without it.
+
 ## TLS
 
 BB10's built-in TLS stack (Qt 4.8 + system OpenSSL) fails the handshake with `api.ticktick.com`.
