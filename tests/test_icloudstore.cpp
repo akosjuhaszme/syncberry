@@ -148,10 +148,10 @@ static void testNewNote()
     p.store.fillJob(&job, &p.log);
     NotebookEntry e;
     NotebookEntryDescription d;
-    d.setText("line one\nline two");
+    d.setText("line one\nline two #iCloud");
     e.setTitle("Plan");
     e.setDescription(d);
-    p.remember.addNotebookEntry(&e, NotebookId(QSettings().value("inbox/icloud").toString()));
+    p.remember.addNotebookEntry(&e, p.remember.defaultNotesNotebook().id());
     p.store.fillJob(&job, &p.log);
     CHECK(job.fresh.size() == 1 && job.fresh.first().uuid.size() == 36 && !job.fresh.first().tried.isValid());
     const QString uuid = job.fresh.first().uuid;
@@ -164,7 +164,7 @@ static void testNewNote()
     made.remote = uuid;
     made.stamp = "5";
     r.created << made;
-    CHECK(p.store.apply(r, &p.log) == 0 && p.remember.entries.size() == 2 && p.folderOf("Plan") == "iCloud Notes");
+    CHECK(p.store.apply(r, &p.log) == 0 && p.remember.entries.size() == 2 && p.folderOf("Plan") == p.remember.defaultNotesNotebook().name());
     // The same text coming back from Apple changes nothing.
     IcItem back;
     back.record = uuid;
@@ -176,6 +176,24 @@ static void testNewNote()
     back.text = "changed";
     back.stamp = "7";
     CHECK(p.sync(back) == 0 && p.remember.entries.size() == 2);
+
+    // 0.12.0 had the notes in a folder of their own.
+    Notebook old;
+    old.setName("iCloud Notes");
+    p.remember.addNotebook(&old, 1);
+    QSettings().setValue("inbox/icloud", old.id().toString());
+    foreach (const NotebookEntry &n, p.remember.entries)
+        if (n.title() == "Plan") {
+            p.remember.entries[n.id().toString()].m_parent = old.id();
+            p.remember.entries[n.id().toString()].m_status = NotebookEntryStatus::Completed;
+        }
+    p.store.fillJob(&job, &p.log);
+    CHECK(p.remember.entries.size() == 2 && job.fresh.isEmpty() && p.store.editedHere() == 0 && !p.remember.notebook(old.id()).isValid());
+    back.text = "changed again";
+    back.stamp = "8";
+    CHECK(p.sync(back) == 0 && p.remember.entries.size() == 2);
+    foreach (const NotebookEntry &n, p.remember.entries)
+        CHECK(n.title() != "Plan" || (n.status() == NotebookEntryStatus::NotActionable && n.description().text().endsWith("changed again")));
 }
 
 static void testChoice()

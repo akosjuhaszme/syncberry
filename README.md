@@ -22,7 +22,7 @@ Confirmed on the phone:
 - Syncing in the background every 30 minutes while the app is closed. Open the app once after installing it.
 - Completing a task, editing its title or text, and deleting it on the phone reach TickTick. Deleted tasks land in TickTick's Trash. Sending changes back is off until you turn it on in Settings.
 - Tasks deleted in TickTick disappear from the phone. Many deletions at once need your approval first.
-- Notion pages arrive in the Remember folder `Notion`.
+- Notion pages arrive among the notes in Remember.
 
 **Where things are:** the first page shows how the last sync went and what waits for your approval. Accounts, *Choose what to sync*, the Notion page for new notes and the background sync are in Settings (swipe down from the top of the screen).
 
@@ -33,7 +33,7 @@ Built, but not separately confirmed on the phone yet:
 - Notes edited on the phone changing the Notion page
 - Apple Reminders and Notes arriving from iCloud (nothing that exists in iCloud is changed)
 - Choosing which lists, pages and folders come to the phone, and whether new ones come by themselves
-- New notes for Notion and iCloud, written into the Remember folders `Notion` and `iCloud Notes`
+- New notes for Notion and iCloud, written in Remember with `#notion` or `#icloud` in the text
 
 ## Setup
 

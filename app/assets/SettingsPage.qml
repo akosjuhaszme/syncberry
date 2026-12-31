@@ -194,6 +194,19 @@ Page {
                     }
                     Header {
                         topMargin: 40
+                        title: qsTr("Backup")
+                    }
+                    Label {
+                        text: qsTr("Saves all tasks and notes of Remember in one text file, in case something gets lost. To read it, open Documents > SyncBerry backup in the File Manager.")
+                        multiline: true
+                    }
+                    Button {
+                        text: qsTr("Back up tasks and notes")
+                        enabled: !sync.busy
+                        onClicked: sync.saveRemember()
+                    }
+                    Header {
+                        topMargin: 40
                         title: qsTr("Background sync")
                     }
                     Label {
