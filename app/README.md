@@ -1,4 +1,4 @@
-# SyncBerry (v0.16.0): how the sync behaves
+# SyncBerry (v0.16.1): how the sync behaves
 
 TickTick ↔ BlackBerry 10 Remember, Notion ↔ Remember, and iCloud → Remember (new notes both ways). Native Cascades app.
 
