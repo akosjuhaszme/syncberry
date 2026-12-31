@@ -37,6 +37,8 @@ class SyncController : public QObject
     Q_PROPERTY(bool notionShared READ notionShared NOTIFY tokenChanged)
     // A service was connected, but what to sync from it is not chosen yet.
     Q_PROPERTY(bool mustChoose READ mustChoose NOTIFY tokenChanged)
+    Q_PROPERTY(QString waitingFor READ waitingFor NOTIFY tokenChanged) // names of the services it is about
+    Q_PROPERTY(bool notionWaits READ notionWaits NOTIFY tokenChanged)
     Q_PROPERTY(QString listsMessage READ listsMessage NOTIFY tokenChanged) // what went wrong in loadLists()
     Q_PROPERTY(bool connected READ connected NOTIFY tokenChanged) // anything to sync with
     Q_PROPERTY(bool hasIcloud READ hasIcloud NOTIFY tokenChanged)
@@ -76,7 +78,9 @@ public:
     bool notionNeedsParent() const;
     bool notionShared() const;
     QByteArray notionToken() const;
-    bool mustChoose() const;
+    bool mustChoose() const { return !waitingFor().isEmpty(); }
+    QString waitingFor() const;
+    bool notionWaits() const;
     QString listsMessage() const { return m_listsMessage; }
     // What there is to choose from: [{kind, name, automatic, items: [{id, name, on}]}].
     Q_INVOKABLE QVariantList choices() const;
