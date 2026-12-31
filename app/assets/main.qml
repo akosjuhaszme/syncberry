@@ -103,18 +103,21 @@ NavigationPane {
             },
             ActionItem {
                 title: qsTr("Bring back entries deleted here")
+                imageSource: "asset:///images/ic_restore.png"
                 ActionBar.placement: ActionBarPlacement.InOverflow
                 enabled: !sync.busy
                 onTriggered: sync.restoreDeleted()
             },
             ActionItem {
                 title: qsTr("Save a copy of Remember")
+                imageSource: "asset:///images/ic_backup.png"
                 ActionBar.placement: ActionBarPlacement.InOverflow
                 enabled: !sync.busy
                 onTriggered: sync.saveRemember()
             },
             ActionItem {
                 title: qsTr("Copy log")
+                imageSource: "asset:///images/ic_copy.png"
                 ActionBar.placement: ActionBarPlacement.InOverflow
                 onTriggered: sync.copyLog()
             }
