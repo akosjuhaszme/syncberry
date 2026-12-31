@@ -11,15 +11,16 @@ struct NotionPage {
     QString title;
     QString edited; // Notion's last_edited_time as sent, only accurate to the minute
     QString created;
-    bool inDatabase; // a row, not a page of its own
-    bool topLevel;
+    QString parent; // "p:<page id>", "d:<database>", "s:<data source>", "b:<block>", empty at the top
     bool trashed;
     QString text;   // plain text, filled in by notionFetch()
-    NotionPage() : inDatabase(false), topLevel(false), trashed(false) {}
+    NotionPage() : trashed(false) {}
 };
 
 // A page object of the Notion API (version 2026-03-11). The id is empty if it is none.
 NotionPage notionParsePage(const QVariantMap &m);
+// What a page, database, data source or block is in, see NotionPage::parent.
+QString notionParent(const QVariantMap &m);
 
 // Plain text together with the place in the markdown each character comes from.
 struct NotionText {

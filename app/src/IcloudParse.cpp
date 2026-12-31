@@ -368,6 +368,7 @@ IcItem icParseNote(const QVariantMap &record)
     QString folder = icReference(record, "Folder");
     if (folder.isEmpty())
         folder = icReference(record, "Folders");
+    n.list = folder;
     n.gone = icField(record, "Deleted").toInt() != 0 || record.value("deleted").toBool()
         || folder.section('/', -1).startsWith("TrashFolder")
         || record.value("recordType").toString() == "PasswordProtectedNote";

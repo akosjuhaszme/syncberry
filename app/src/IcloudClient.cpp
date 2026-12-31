@@ -571,6 +571,12 @@ bool IcClient::fetchReminders(const IcJob &job, IcResult *result)
             break;
     }
 
+    if (job.listOnly)
+        return true;
+    for (int i = open.size() - 1; i >= 0; --i)
+        if (!job.lists.allows(open.at(i)))
+            open.removeAt(i);
+
     // Begins where the last sync ran out of time, or the last lists would never get their turn.
     for (int i = open.indexOf(job.from); i > 0; --i)
         open << open.takeFirst();
@@ -750,6 +756,39 @@ void IcClient::createNotes(IcJob *job, IcResult *result)
     }
 }
 
+// Names of the given folders and of those they are in.
+bool IcClient::fetchFolders(const QSet<QString> &used, IcResult *result, QMap<QString, QString> *parents)
+{
+    QStringList next = used.toList();
+    QMap<QString, QString> names;
+    for (int depth = 0; depth < 10 && !next.isEmpty(); ++depth) {
+        QVariantList records;
+        if (!lookup(kNotes, "Notes", next, QStringList() << "TitleEncrypted" << "ParentFolder", result, &records))
+            return false;
+        next.clear();
+        for (int i = 0; i < records.size(); ++i) {
+            const QVariantMap m = records.at(i).toMap();
+            const QString id = m.value("recordName").toString(), parent = icReference(m, "ParentFolder");
+            QString name = icText(m, "TitleEncrypted").simplified();
+            if (name.isEmpty())
+                name = id.startsWith("DefaultFolder") ? "Notes" : "Folder without a name";
+            names.insert(id, name);
+            parents->insert(id, parent);
+            if (!parent.isEmpty() && !names.contains(parent) && !next.contains(parent))
+                next << parent;
+        }
+    }
+    for (QMap<QString, QString>::const_iterator it = names.constBegin(); it != names.constEnd(); ++it) {
+        QString name = it.value(), up = parents->value(it.key());
+        for (int depth = 0; depth < 10 && names.contains(up); ++depth) {
+            name = names.value(up) + " > " + name;
+            up = parents->value(up);
+        }
+        result->folders.insert(it.key(), name);
+    }
+    return true;
+}
+
 bool IcClient::fetchNotes(const IcJob &job, IcResult *result)
 {
     QStringList keys;
@@ -759,7 +798,8 @@ bool IcClient::fetchNotes(const IcJob &job, IcResult *result)
     search.insert("sortBy", QVariantList() << pair("fieldName", QString("modTime"), "ascending", false));
 
     QStringList wanted;
-    QSet<QString> seen;
+    QSet<QString> seen, used;
+    QList<IcItem> listed;
     QString marker;
     for (int page = 0; page < kMaxPages; ++page) {
         if (!timeLeft(job)) {
@@ -791,12 +831,31 @@ bool IcClient::fetchNotes(const IcJob &job, IcResult *result)
                 continue;
             }
             ++result->notes;
-            if (!job.skip.contains(note.record) && (!job.known.contains(note.record) || job.known.value(note.record) != note.stamp))
-                wanted << note.record;
+            listed << note;
+            if (!note.list.isEmpty())
+                used.insert(note.list);
         }
         marker = r.json.value("continuationMarker").toString();
         if (marker.isEmpty())
             break;
+    }
+    QMap<QString, QString> parents;
+    if ((job.listOnly || !job.folders.all()) && !used.isEmpty() && !fetchFolders(used, result, &parents))
+        return false;
+    if (job.listOnly)
+        return true;
+    for (int i = 0; i < listed.size(); ++i) {
+        IcItem note = listed.at(i);
+        QStringList way(note.record);
+        for (QString up = note.list; !up.isEmpty() && !way.contains(up); up = parents.value(up))
+            way << up;
+        if (!job.folders.allows(way)) {
+            note.leftOut = true;
+            if (job.known.contains(note.record))
+                result->items << note;
+        } else if (!job.skip.contains(note.record) && (!job.known.contains(note.record) || job.known.value(note.record) != note.stamp)) {
+            wanted << note.record;
+        }
     }
     // Notes the list does not name are asked for one by one, never assumed to be deleted.
     if (marker.isEmpty() && !seen.isEmpty())
@@ -852,7 +911,7 @@ IcResult IcClient::fetch(const IcJob &given)
     IcJob job = given;
     IcResult result;
     const Outcome o = open();
-    if (o == Ok && job.notes) {
+    if (o == Ok && job.notes && !job.listOnly) {
         createNotes(&job, &result);
         if (!result.signInAgain)
             result.error.clear(); // told with the note

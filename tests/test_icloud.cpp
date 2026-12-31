@@ -228,11 +228,17 @@ struct FakeApple : public IcTransport {
             created = b;
             return answer(modifyStatus, "", "{\"records\":[{\"recordName\":\"NEW-1\",\"recordType\":\"Note\",\"fields\":{}}]}");
         }
+        if (p.endsWith("/lookup") && b.contains("ParentFolder"))
+            return answer(200, "", b.contains("\"F1\"")
+                ? "{\"records\":[{\"recordName\":\"F1\",\"recordType\":\"Folder\",\"fields\":{\"TitleEncrypted\":{\"value\":\"" + QByteArray("Projects").toBase64()
+                      + "\",\"type\":\"ENCRYPTED_BYTES\"},\"ParentFolder\":{\"value\":{\"recordName\":\"F0\"}}}},{\"recordName\":\"DefaultFolder-CloudKit\",\"recordType\":\"Folder\",\"fields\":{}}]}"
+                : "{\"records\":[{\"recordName\":\"F0\",\"recordType\":\"Folder\",\"fields\":{\"TitleEncrypted\":{\"value\":\"" + QByteArray("Work").toBase64()
+                      + "\",\"type\":\"ENCRYPTED_BYTES\"}}}]}");
         if (p.endsWith("/lookup") && b.contains("NEW-1"))
             return answer(200, "", created.isEmpty() ? "{\"records\":[{\"recordName\":\"NEW-1\",\"serverErrorCode\":\"NOT_FOUND\"}]}"
                                                      : "{\"records\":[{\"recordName\":\"NEW-1\"," + note + "}}]}");
         if (p.endsWith("/query"))
-            return answer(200, "", "{\"records\":[{\"recordName\":\"N1\"," + note + "}},{\"recordName\":\"N2\"," + note + "}},{\"recordName\":\"SAME\"," + note
+            return answer(200, "", "{\"records\":[{\"recordName\":\"N1\"," + note + ",\"Folder\":{\"value\":{\"recordName\":\"F1\"}}}},{\"recordName\":\"N2\"," + note + ",\"Folder\":{\"value\":{\"recordName\":\"DefaultFolder-CloudKit\"}}}},{\"recordName\":\"SAME\"," + note
                           + "}},{\"recordName\":\"LOCK\",\"recordType\":\"PasswordProtectedNote\",\"fields\":{}},"
                             "{\"recordName\":\"TRASH\"," + note + ",\"Folder\":{\"value\":{\"recordName\":\"TrashFolder-CloudKit\"}}}}]}");
         CHECK(!b.contains("SAME") && !b.contains("LOCK"));
@@ -334,6 +340,22 @@ static void testClient()
     // Another account starts from nothing.
     IcClient other(&apple, r.state);
     CHECK(other.signIn("you@example.com", "secret") == IcClient::NeedCode);
+
+    // Only what the user wants: "Work" is left out with the folder in it.
+    IcJob some;
+    some.state = again.state();
+    some.budgetMs = 60000;
+    some.known.insert("SAME", "1735776000000");
+    some.known.insert("N1", "1");
+    some.folders.off.insert("F0");
+    some.lists.off.insert("List/L1");
+    r = IcClient(&apple, some.state).fetch(some);
+    CHECK(r.error.isEmpty() && item(r, "N1") && item(r, "N1")->leftOut && item(r, "N2") && !item(r, "N2")->leftOut);
+    CHECK(!item(r, "Reminder/A") && r.lists.size() == 2);
+    some.listOnly = true;
+    r = IcClient(&apple, some.state).fetch(some);
+    CHECK(r.items.isEmpty() && r.lists.size() == 2 && r.folders.value("F1") == "Work > Projects"
+          && r.folders.value("DefaultFolder-CloudKit") == "Notes");
 
     // A note written on the phone.
     IcJob add;

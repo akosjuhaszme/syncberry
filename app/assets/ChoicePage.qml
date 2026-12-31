@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: MIT
+import bb.cascades 1.4
+
+Page {
+    id: choicePage
+    signal saved()
+
+    property bool busy: sync.busy
+    property bool loading: false
+    onBusyChanged: if (!busy && loading) fill()
+
+    function fill() {
+        loading = false;
+        sections.removeAll();
+        var list = sync.choices();
+        for (var i = 0; i < list.length; i++) {
+            var section = sectionDefinition.createObject();
+            section.kind = list[i].kind;
+            section.name = list[i].name;
+            section.automatic = list[i].automatic;
+            section.fill(list[i].items);
+            sections.add(section);
+        }
+    }
+    function save() {
+        for (var i = 0; i < sections.count(); i++)
+            sync.saveChoice(sections.at(i).kind, sections.at(i).automatic, sections.at(i).chosen());
+        saved();
+    }
+
+    titleBar: TitleBar {
+        title: qsTr("Choose what to sync")
+    }
+    actions: [
+        ActionItem {
+            title: qsTr("Save and sync")
+            ActionBar.placement: ActionBarPlacement.OnBar
+            enabled: !sync.busy && !choicePage.loading && sections.count() > 0
+            onTriggered: choicePage.save()
+        }
+    ]
+    attachedObjects: [
+        ComponentDefinition {
+            id: sectionDefinition
+            source: "asset:///ChoiceSection.qml"
+        }
+    ]
+    onCreationCompleted: {
+        loading = true;
+        sync.loadLists();
+        if (!sync.busy) // could not start
+            fill();
+    }
+
+    ScrollView {
+        Container {
+            Container {
+                leftPadding: 20
+                rightPadding: 20
+                topPadding: 20
+                Label {
+                    text: qsTr("What has no check mark is taken off the phone, but stays in the service.")
+                    multiline: true
+                }
+                ActivityIndicator {
+                    running: choicePage.loading
+                    visible: choicePage.loading
+                    preferredWidth: 100
+                    horizontalAlignment: HorizontalAlignment.Center
+                }
+                Label {
+                    visible: choicePage.loading
+                    text: qsTr("Loading your lists...")
+                }
+                Label {
+                    visible: sync.listsMessage != ""
+                    text: sync.listsMessage
+                    multiline: true
+                }
+            }
+            Container {
+                id: sections
+                topMargin: 20
+                horizontalAlignment: HorizontalAlignment.Fill
+            }
+        }
+    }
+}

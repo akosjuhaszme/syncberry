@@ -33,6 +33,7 @@ public:
 
 private:
     bool isOurs(const bb::pim::notebook::NotebookEntry &entry, const QVariantMap &base) const;
+    void leaveOut(const QString &pageId, int *count, QString *log);
     void noteCreated(const NewNoteResult &made, QString *log);
     void noteSent(const NotionSent &sent, QString *log);
     bool write(const NotionPage &page, QString *log);

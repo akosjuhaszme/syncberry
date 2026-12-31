@@ -178,6 +178,35 @@ static void testNewNote()
     CHECK(p.sync(back) == 0 && p.remember.entries.size() == 2);
 }
 
+static void testChoice()
+{
+    Phone p;
+    p.sync(reminder("A", "L1", "Milk"));
+    p.sync(reminder("B", "L2", "Report"));
+    p.sync(reminder("C", "L2", "Edited"));
+    foreach (const NotebookEntry &e, p.remember.entries)
+        if (e.title() == "Edited")
+            p.remember.entries[e.id().toString()].m_description.setText("here");
+    SyncChoice c;
+    c.off.insert("List/L2");
+    c.save("icloud");
+    IcJob job;
+    job.notes = false;
+    p.log.clear();
+    p.store.fillJob(&job, &p.log);
+    CHECK(p.folderOf("Milk") == "iCloud: Home" && p.folderOf("Report").isEmpty() && p.folderOf("Edited") == "iCloud: Work");
+    CHECK(job.known.size() == 1 && job.skip.isEmpty() && !job.lists.allows("List/L2") && p.log.contains("1 iCloud entries taken off"));
+    // Moved to the unwanted list in iCloud.
+    IcItem moved = reminder("A", "L2", "Milk");
+    moved.stamp = "s2";
+    CHECK(p.sync(moved) == 0 && p.remember.entries.size() == 1);
+    // Wanted again: the edited one is still the same reminder, and its folder was kept.
+    SyncChoice().save("icloud");
+    p.sync(reminder("C", "L2", "Edited"));
+    p.sync(reminder("B", "L2", "Report"));
+    CHECK(p.remember.entries.size() == 2 && p.folderOf("Report") == "iCloud: Work");
+}
+
 int main(int argc, char **argv)
 {
     QTemporaryDir home;
@@ -191,5 +220,6 @@ int main(int argc, char **argv)
     testNoMove();
     testUpgrade();
     testNewNote();
+    testChoice();
     return result("icloudstore");
 }

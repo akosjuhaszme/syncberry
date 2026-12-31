@@ -1,4 +1,4 @@
-# SyncBerry (v0.9.0): how the sync behaves
+# SyncBerry (v0.10.0): how the sync behaves
 
 TickTick ↔ BlackBerry 10 Remember, Notion ↔ Remember, and iCloud → Remember (new notes both ways). Native Cascades app.
 
@@ -36,6 +36,16 @@ Build: `.github/workflows/remembersync.yml`. bb10-build compiles, and the BlackB
 - **Moved to Notion's trash:** the note is deleted from the phone, unless you edited it there or attached something. A page that is no longer shared stays on the phone.
 - **Many pages:** Notion allows about three requests a second, so the first sync can take several rounds. Up to 1,000 pages are listed, newest first.
 - API version 2026-03-11, with Notion's enhanced markdown (`src/Notion*`).
+
+## Choosing what to sync
+
+Right after a service is connected, and later under ⋮ > *Choose what to sync*, the app lists the TickTick lists, the top pages and databases in Notion, the Apple Reminders lists and the Apple Notes folders.
+
+- **Check mark:** comes to the phone, with everything in it (subpages, database entries, subfolders).
+- **"Sync new ones too":** on, a list or page made later comes by itself; off, only what has a check mark comes, and the log names new ones that stay out. A folder made inside another one follows that one.
+- **Taking a check mark away** deletes the entries from the phone, never from the service. An entry that was changed on the phone or has an attachment stays.
+- **Unclear cases:** if Notion does not say what a page is in, the page is neither brought nor deleted.
+- Code: `src/SyncChoice.*`, `Tree` in `src/NotionFetch.cpp`.
 
 ## iCloud (Apple Reminders and Notes)
 

@@ -6,6 +6,16 @@
 #include <QStringList>
 #include <QVariantList>
 
+QString notionParent(const QVariantMap &m)
+{
+    const QVariantMap parent = m.value("parent").toMap();
+    static const char *const kinds[][2] = { { "database_id", "d:" }, { "data_source_id", "s:" }, { "page_id", "p:" }, { "block_id", "b:" } };
+    for (int i = 0; i < 4; ++i)
+        if (parent.contains(kinds[i][0])) // a row names both its data source and its database
+            return kinds[i][1] + parent.value(kinds[i][0]).toString();
+    return QString();
+}
+
 NotionPage notionParsePage(const QVariantMap &m)
 {
     NotionPage p;
@@ -15,9 +25,7 @@ NotionPage notionParsePage(const QVariantMap &m)
     p.edited = m.value("last_edited_time").toString();
     p.trashed = m.value("in_trash").toBool();
     p.created = m.value("created_time").toString();
-    const QString parent = m.value("parent").toMap().value("type").toString();
-    p.topLevel = parent == QLatin1String("workspace");
-    p.inDatabase = parent == QLatin1String("data_source_id") || parent == QLatin1String("database_id");
+    p.parent = notionParent(m);
     // The title property has another name in every database.
     const QVariantMap properties = m.value("properties").toMap();
     for (QVariantMap::const_iterator it = properties.constBegin(); it != properties.constEnd(); ++it) {

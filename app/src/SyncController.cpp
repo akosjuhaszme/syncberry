@@ -363,6 +363,194 @@ void SyncController::startAgain()
         emit backgroundDone();
 }
 
+bool SyncController::mustChoose() const
+{
+    return (hasToken() && choicePending("ticktick")) || (hasNotion() && choicePending("notion"))
+        || (hasIcloud() && choicePending("icloud"));
+}
+
+static QStringList asLists(const QMap<QString, QString> &names)
+{
+    QStringList out;
+    for (QMap<QString, QString>::const_iterator it = names.constBegin(); it != names.constEnd(); ++it)
+        out << it.key() + "|" + it.value();
+    return out;
+}
+
+static bool byName(const QString &a, const QString &b)
+{
+    return QString::localeAwareCompare(a.section('|', 1).toLower(), b.section('|', 1).toLower()) < 0;
+}
+
+// Names the lists that are new but stay out, so that nobody waits for them in vain.
+void SyncController::updateLists(const QString &kind, QStringList lists)
+{
+    const SyncChoice choice = SyncChoice::load(kind);
+    const QStringList before = knownLists(kind);
+    QSet<QString> ids;
+    for (int i = 0; i < before.size(); ++i)
+        ids.insert(before.at(i).section('|', 0, 0));
+    QStringList fresh;
+    for (int i = 0; i < lists.size() && !before.isEmpty(); ++i)
+        if (!ids.contains(lists.at(i).section('|', 0, 0)) && !choice.allows(lists.at(i).section('|', 0, 0)))
+            fresh << lists.at(i).section('|', 1);
+    if (!fresh.isEmpty())
+        append("New, but not synced until you choose it: " + fresh.join(", "));
+    qSort(lists.begin(), lists.end(), byName);
+    setKnownLists(kind, lists);
+}
+
+QVariantList SyncController::choices() const
+{
+    static const char *const kinds[][2] = { { "ticktick", "TickTick lists" }, { "notion", "Notion pages, with their subpages" },
+                                            { "icloud", "Apple Reminders lists" }, { "icnotes", "Apple Notes folders" } };
+    const bool connected[] = { hasToken(), hasNotion(), hasIcloud(), hasIcloud() && icloudNotes() };
+    QVariantList out;
+    for (int k = 0; k < 4; ++k) {
+        const QStringList lists = knownLists(kinds[k][0]);
+        if (!connected[k] || lists.isEmpty())
+            continue;
+        const SyncChoice choice = SyncChoice::load(kinds[k][0]);
+        QVariantList items;
+        for (int i = 0; i < lists.size(); ++i) {
+            QVariantMap item;
+            item.insert("id", lists.at(i).section('|', 0, 0));
+            item.insert("name", lists.at(i).section('|', 1));
+            item.insert("on", choice.allows(lists.at(i).section('|', 0, 0)));
+            items << item;
+        }
+        QVariantMap section;
+        section.insert("kind", QString(kinds[k][0]));
+        section.insert("name", QString(kinds[k][1]));
+        section.insert("automatic", choice.automatic);
+        section.insert("items", items);
+        out << section;
+    }
+    return out;
+}
+
+void SyncController::saveChoice(const QString &kind, bool automatic, const QString &chosen)
+{
+    SyncChoice choice;
+    choice.automatic = automatic;
+    choice.on = chosen.split('\n', QString::SkipEmptyParts).toSet();
+    const QStringList lists = knownLists(kind);
+    for (int i = 0; i < lists.size(); ++i) {
+        const QString id = lists.at(i).section('|', 0, 0);
+        if (!choice.on.contains(id))
+            choice.off.insert(id);
+    }
+    choice.save(kind);
+    m_settings.sync();
+    append(QString("Chosen to sync, %1: %2 of %3, new ones %4.").arg(kind == "ticktick" ? "TickTick" : kind == "notion" ? "Notion"
+               : kind == "icloud" ? "Apple Reminders" : "Apple Notes").arg(choice.on.size()).arg(lists.size())
+               .arg(automatic ? "too" : "not"));
+    emit tokenChanged();
+}
+
+struct ListsJob {
+    QByteArray tickTick, ca;
+    NotionJob notion; // no token: not connected
+    IcJob icloud;     // no state: not connected
+};
+
+struct ListsResult {
+    QStringList tickTick, problems;
+    NotionResult notion;
+    IcResult icloud;
+};
+
+static ListsResult runLists(const ListsJob &job)
+{
+    ListsResult out;
+    if (!job.tickTick.isEmpty()) {
+        const TlsHttpResult r = runGet("/project", job.tickTick);
+        bb::data::JsonDataAccess json;
+        const QVariant v = json.loadFromBuffer(QByteArray(r.body.data(), int(r.body.size())));
+        if (!r.error.empty() || r.status != 200 || json.hasError() || v.type() == QVariant::Map) {
+            out.problems << "TickTick: " + (r.error.empty() ? QString("HTTP %1").arg(r.status) : QString::fromUtf8(r.error.c_str()));
+        } else {
+            out.tickTick << "inbox|Inbox";
+            const QList<TtProject> projects = ttParseProjects(v);
+            for (int i = 0; i < projects.size(); ++i)
+                if (!projects.at(i).closed)
+                    out.tickTick << projects.at(i).id + "|" + projects.at(i).name;
+        }
+    }
+    if (!job.notion.token.isEmpty()) {
+        out.notion = notionFetch(job.notion);
+        if (!out.notion.error.isEmpty())
+            out.problems << "Notion: " + out.notion.error;
+        else if (out.notion.roots.isEmpty())
+            out.problems << "Notion shows no pages to this token.";
+    }
+    if (!job.icloud.state.isEmpty()) {
+        out.icloud = runIcloud(job.icloud, job.ca);
+        if (!out.icloud.error.isEmpty())
+            out.problems << "iCloud: " + out.icloud.error;
+    }
+    tlsHttpClose();
+    return out;
+}
+
+void SyncController::loadLists()
+{
+    if (m_busy || !lock()) {
+        m_listsMessage = "A sync is running, try again in a minute.";
+        emit tokenChanged();
+        return;
+    }
+    ListsJob job;
+    job.ca = caFile();
+    if (hasToken())
+        job.tickTick = m_settings.value("token").toString().toLatin1();
+    if (hasNotion())
+        job.notion.token = m_settings.value("notionToken").toString().toLatin1();
+    job.notion.caFile = job.ca;
+    job.notion.budgetMs = kNotionBudget;
+    job.notion.listOnly = job.notion.askOwner = true;
+    if (hasIcloud())
+        job.icloud.state = loadIcloud();
+    job.icloud.notes = icloudNotes();
+    job.icloud.listOnly = true;
+    job.icloud.budgetMs = kIcloudBudget;
+    m_listsMessage.clear();
+    m_busy = true;
+    emit busyChanged();
+    emit tokenChanged();
+    QFutureWatcher<ListsResult> *w = new QFutureWatcher<ListsResult>(this);
+    connect(w, SIGNAL(finished()), this, SLOT(onListsLoaded()));
+    w->setFuture(QtConcurrent::run(runLists, job));
+}
+
+void SyncController::onListsLoaded()
+{
+    QFutureWatcher<ListsResult> *w = static_cast<QFutureWatcher<ListsResult> *>(sender());
+    w->deleteLater();
+    const ListsResult r = w->result();
+    m_settings.sync();
+    if (!r.tickTick.isEmpty())
+        updateLists("ticktick", r.tickTick);
+    if (!r.notion.roots.isEmpty())
+        updateLists("notion", r.notion.roots);
+    if (!r.notion.owner.isEmpty())
+        m_settings.setValue("notionOwner", r.notion.owner);
+    if (!r.icloud.lists.isEmpty())
+        updateLists("icloud", asLists(r.icloud.lists));
+    if (!r.icloud.folders.isEmpty())
+        updateLists("icnotes", asLists(r.icloud.folders));
+    if (!r.icloud.state.isEmpty() && hasIcloud())
+        saveIcloud(r.icloud.state); // Apple renews the cookies
+    m_settings.sync();
+    unlock();
+    m_listsMessage = r.problems.join("\n");
+    if (!m_listsMessage.isEmpty())
+        append(m_listsMessage);
+    m_busy = false;
+    emit busyChanged();
+    emit tokenChanged();
+}
+
 void SyncController::overtaken()
 {
     tlsHttpClose();
@@ -442,6 +630,7 @@ void SyncController::setToken(const QString &token)
     if (t.isEmpty())
         return;
     m_settings.setValue("token", t);
+    askForChoice("ticktick");
     m_settings.sync();
     append("TickTick token saved.");
     emit tokenChanged();
@@ -467,6 +656,7 @@ void SyncController::setNotionToken(const QString &token)
     if (t.isEmpty())
         return;
     m_settings.setValue("notionToken", t);
+    askForChoice("notion");
     m_settings.remove("notionOwner");
     m_settings.sync();
     append("Notion token saved.");
@@ -623,6 +813,8 @@ void SyncController::onIcloudSignIn()
         m_icloudMessage = signedIn ? QString() : QString("The session could not be saved on the phone.");
         if (signedIn)
             m_settings.setValue("icloud", "ok");
+        if (signedIn)
+            askForChoice("icloud");
         append(signedIn ? "iCloud: signed in." : "iCloud: " + m_icloudMessage);
     } else if (r.outcome == IcClient::NeedCode) {
         m_icloudSignIn = r.state;
@@ -881,6 +1073,8 @@ void SyncController::syncNow()
         append("Connect TickTick, Notion or iCloud first.");
         return;
     }
+    if (mustChoose() && m_mode != Background)
+        append("What is newly connected waits until you choose what to sync from it.");
     if (!m_store.isReachable()) {
         append(QString::fromUtf8("Remember is not available now, so there was no sync."));
         return;
@@ -936,7 +1130,7 @@ void SyncController::syncNow()
     }
 
     m_tlsLogged = false;
-    if (!hasToken()) {
+    if (!hasToken() || choicePending("ticktick")) {
         finish(true);
         return;
     }
@@ -972,16 +1166,32 @@ void SyncController::onProjectsReply()
     inbox.name = "Inbox";
     inbox.isNote = false;
     inbox.closed = false;
-    m_queue << inbox;
+    const SyncChoice choice = SyncChoice::load("ticktick");
+    QStringList names("inbox|Inbox");
+    if (choice.allows(inbox.id))
+        m_queue << inbox;
     for (int i = 0; i < projects.size(); ++i) {
         if (projects.at(i).closed) {
             m_closedProjects << projects.at(i).id;
             continue;
         }
+        names << projects.at(i).id + "|" + projects.at(i).name;
+        if (!choice.allows(projects.at(i).id)) {
+            m_closedProjects << projects.at(i).id; // a task may have been moved there
+            continue;
+        }
         m_queue << projects.at(i);
         routine(QString(" - %1 (%2)").arg(projects.at(i).name, projects.at(i).isNote ? "notes" : "tasks"));
     }
-    routine(QString("%1 lists (+ Inbox).").arg(m_queue.size() - 1));
+    routine(QString("%1 lists of %2.").arg(m_queue.size()).arg(names.size()));
+    updateLists("ticktick", names);
+    if (m_settings.contains("choiceDrop/ticktick")) {
+        QString log;
+        m_store.leaveOut(choice, &log);
+        m_settings.remove("choiceDrop/ticktick");
+        if (!log.isEmpty())
+            append(log.trimmed());
+    }
     fetchNextProject();
 }
 
@@ -1276,7 +1486,7 @@ void SyncController::finish(bool ok)
         return;
     }
     m_tickTickOk = ok;
-    if (!hasNotion()) {
+    if (!hasNotion() || choicePending("notion")) {
         syncIcloud(ok);
         return;
     }
@@ -1289,6 +1499,7 @@ void SyncController::finish(bool ok)
     job.token = m_settings.value("notionToken").toString().toLatin1();
     job.caFile = caFile();
     job.askOwner = !m_settings.contains("notionOwner");
+    job.refresh = m_mode != Background;
     job.budgetMs = m_mode == Background ? kNotionBackgroundBudget : kNotionBudget;
     QString inbox;
     m_notion.fillJob(&job, &inbox);
@@ -1330,6 +1541,10 @@ void SyncController::onNotionFetched()
     if (r.error.isEmpty()) {
         m_settings.setValue("notionPages", QStringList(r.parents.mid(0, 100)));
         m_settings.setValue("notionNeedsParent", r.needsParent);
+        if (!r.roots.isEmpty() && !r.undecided)
+            updateLists("notion", r.roots);
+        if (r.undecided)
+            append(QString("%1 new Notion pages wait, because it is not known yet what they are in.").arg(r.undecided));
         if (!r.owner.isEmpty()) {
             m_settings.setValue("notionOwner", r.owner);
             if (r.owner == "workspace")
@@ -1370,6 +1585,10 @@ void SyncController::syncIcloud(bool ok)
         done(ok);
         return;
     }
+    if (choicePending("icloud")) {
+        done(ok);
+        return;
+    }
     if (!step("syncing iCloud")) {
         overtaken();
         return;
@@ -1404,6 +1623,11 @@ void SyncController::onIcloudFetched()
     const int failed = m_icloud.apply(r, &log);
     if (!log.isEmpty())
         append(log.trimmed());
+    if (r.error.isEmpty() && !r.late) {
+        updateLists("icloud", asLists(r.lists));
+        if (!r.folders.isEmpty())
+            updateLists("icnotes", asLists(r.folders));
+    }
     if (r.error.isEmpty() || r.reminders || r.notes)
         routine(QString("iCloud: %1 open reminders in %2 lists, %3 notes.").arg(r.reminders).arg(r.lists.size()).arg(r.notes));
     if (!r.empty.isEmpty())

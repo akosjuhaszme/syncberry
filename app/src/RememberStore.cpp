@@ -794,6 +794,44 @@ bool RememberStore::deleteEntry(const QString &taskId, QString *log)
     return true;
 }
 
+// The real id of the inbox starts with "inbox", but it is not in the list of lists.
+static QString choiceId(const QString &project)
+{
+    return project.startsWith("inbox") ? QString("inbox") : project;
+}
+
+void RememberStore::leaveOut(const SyncChoice &choice, QString *log)
+{
+    int count = 0;
+    m_settings.beginGroup("entry");
+    const QStringList tasks = m_settings.childKeys();
+    m_settings.endGroup();
+    for (int i = 0; i < tasks.size(); ++i) {
+        const QStringList v = m_settings.value("entry/" + tasks.at(i)).toString().split('|');
+        if (v.size() != 2 || choice.allows(choiceId(v.at(1))))
+            continue;
+        const NotebookEntry e = m_service->notebookEntry(NotebookEntryId(v.at(0)));
+        if (!e.isValid())
+            continue;
+        if (!sameContent(dataOf(e), dataOf(base(tasks.at(i)))) || !e.attachments().isEmpty()) {
+            *log += QString("No longer chosen, but changed on the phone, so it stays here: %1\n").arg(e.title());
+            continue; // still linked, in case the list is chosen again
+        }
+        if (!removeEntry(e.id(), log))
+            continue;
+        forget(tasks.at(i));
+        ++count;
+    }
+    m_settings.beginGroup("folder");
+    const QStringList folders = m_settings.childKeys();
+    m_settings.endGroup();
+    for (int i = 0; i < folders.size(); ++i)
+        if (!choice.allows(choiceId(folders.at(i))))
+            removeEmptyFolder(m_service, "folder/" + folders.at(i));
+    if (count)
+        *log += QString("%1 TickTick entries taken off the phone, because their list is not chosen. They stay in TickTick.\n").arg(count);
+}
+
 void RememberStore::collectNew(const QString &projectId, const NotebookId &folder, PhoneChanges *changes, QString *log) const
 {
     const QSet<QString> mapped = mappedEntryIds();

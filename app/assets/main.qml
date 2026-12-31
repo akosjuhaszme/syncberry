@@ -10,6 +10,10 @@ NavigationPane {
             id: aboutPageDefinition
             source: "asset:///AboutPage.qml"
         },
+        ComponentDefinition {
+            id: choicePageDefinition
+            source: "asset:///ChoicePage.qml"
+        },
         SystemListDialog {
             id: parentDialog
             title: qsTr("New notes go under this Notion page")
@@ -28,6 +32,21 @@ NavigationPane {
         }
     ]
     onPopTransitionEnded: page.destroy()
+
+    // Right after connecting a service, before anything of it is brought to the phone.
+    property bool ready: false
+    property bool mustChoose: sync.mustChoose
+    onMustChooseChanged: if (ready && mustChoose) openChoice()
+    onCreationCompleted: ready = true
+    function openChoice() {
+        var page = choicePageDefinition.createObject();
+        page.saved.connect(nav.choiceSaved);
+        nav.push(page);
+    }
+    function choiceSaved() {
+        nav.pop();
+        sync.syncNow();
+    }
 
     // BB10 application menu (swipe down from the top).
     Menu.definition: MenuDefinition {
@@ -52,6 +71,12 @@ NavigationPane {
                 ActionBar.placement: ActionBarPlacement.OnBar
                 enabled: (sync.connected || sync.icloud == "code") && !sync.busy
                 onTriggered: { if (sync.icloud == "code") codeBox.submit(); else sync.syncNow(); }
+            },
+            ActionItem {
+                title: qsTr("Choose what to sync")
+                ActionBar.placement: ActionBarPlacement.InOverflow
+                enabled: sync.connected && !sync.busy
+                onTriggered: nav.openChoice()
             },
             ActionItem {
                 title: qsTr("Bring back entries deleted here")
@@ -129,7 +154,7 @@ NavigationPane {
                 Container {
                     visible: !sync.hasNotion
                     Label {
-                        text: qsTr("Notion notes (optional). Create a personal access token at app.notion.com/developers and enter it here: it covers all your pages, new ones too. Allow it to read, update and insert content. An internal connection's token works as well, but then only the pages you share with it arrive:")
+                        text: qsTr("Notion notes (optional), also with a free Notion account:\n1. On a computer, open app.notion.com/developers and choose Personal access tokens.\n2. Tap New token, allow the Notion API to read, update and insert content, then Create token.\n3. Send the token to yourself by e-mail, copy it here, and delete the e-mail.\nNothing has to be shared page by page. You choose next what comes to the phone.")
                         multiline: true
                     }
                     TextField {
@@ -201,6 +226,12 @@ NavigationPane {
                     visible: sync.icloudMessage != ""
                     text: "iCloud: " + sync.icloudMessage
                     multiline: true
+                }
+                Button {
+                    visible: sync.mustChoose
+                    text: qsTr("Choose what to sync")
+                    enabled: !sync.busy
+                    onClicked: nav.openChoice()
                 }
                 Label {
                     visible: sync.notionShared

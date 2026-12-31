@@ -2,6 +2,7 @@
 #ifndef REMEMBERSTORE_H
 #define REMEMBERSTORE_H
 
+#include "SyncChoice.h"
 #include "TickTickParse.h"
 #include "TickTickWrite.h"
 
@@ -80,6 +81,9 @@ public:
     // phone meanwhile is kept, one with attachments is only marked completed.
     // True if the entry is gone.
     bool deleteEntry(const QString &taskId, QString *log);
+    // Takes the entries of lists the user does not want off the phone. TickTick keeps
+    // them, and so does the phone if they were changed here.
+    void leaveOut(const SyncChoice &choice, QString *log);
     // False if Remember does not answer; its entries then only seem to be gone.
     bool isReachable() const;
     // What TickTick accepted in the write test, see ttWriteSelfTest().

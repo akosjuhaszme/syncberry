@@ -4,6 +4,7 @@
 
 #include "IcloudParse.h"
 #include "NoteInbox.h"
+#include "SyncChoice.h"
 #include "TlsHttp.h"
 
 #include <QElapsedTimer>
@@ -25,14 +26,17 @@ struct IcJob {
     QSet<QString> skip;           // deleted on the phone
     QList<NewNote> fresh;         // written on the phone, to become new notes
     bool notes;                   // notes too, not only reminders
+    SyncChoice lists, folders;    // of reminders, of notes
+    bool listOnly;                // only find out what there is to choose from
     int budgetMs;                 // starts no further request after this time
     QString from;                 // IcResult::next of the last sync: where to begin
-    IcJob() : notes(true), budgetMs(0) {}
+    IcJob() : notes(true), listOnly(false), budgetMs(0) {}
 };
 
 struct IcResult {
     QVariantMap state;
     QMap<QString, QString> lists; // record name -> name
+    QMap<QString, QString> folders; // folders that hold notes -> name, if they were looked at
     QStringList empty;            // names of the lists without an open reminder
     QMap<QString, QString> repeats; // reminder -> its repetition in words
     QList<IcItem> items;          // reminders, and new or changed notes
@@ -104,6 +108,7 @@ private:
     bool fetchReminders(const IcJob &job, IcResult *result);
     void createNotes(IcJob *job, IcResult *result);
     NewNoteResult createNote(const NewNote &note, bool *stop, IcResult *result);
+    bool fetchFolders(const QSet<QString> &used, IcResult *result, QMap<QString, QString> *parents);
     bool fetchNotes(const IcJob &job, IcResult *result);
     bool lookup(const char *container, const char *zone, const QStringList &records, const QStringList &keys,
                 IcResult *result, QVariantList *out);

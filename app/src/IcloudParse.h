@@ -11,15 +11,16 @@
 struct IcItem {
     QString record;  // CloudKit record name, e.g. "Reminder/5F2B..."
     bool isNote;
-    QString list;    // record name of a reminder's list
+    QString list;    // record name of a reminder's list or a note's folder
     QString title, text;
     QDateTime due;   // local time, invalid if none
     QString repeats; // a repeating reminder in words, empty for the others
     bool completed;
     bool gone;       // deleted, in the trash, or a note that was locked
+    bool leftOut;    // in a folder the user does not want on the phone
     bool readable;   // false if the content could not be decoded
     QString stamp;   // changes when Apple's version changes
-    IcItem() : isNote(false), completed(false), gone(false), readable(true) {}
+    IcItem() : isNote(false), completed(false), gone(false), leftOut(false), readable(true) {}
 };
 
 // A reminder's title or notes, or a note's body: compressed protobuf in base64.
