@@ -34,6 +34,7 @@ Page {
     actions: [
         ActionItem {
             title: qsTr("Save and sync")
+            imageSource: "asset:///images/ic_sync.png"
             ActionBar.placement: ActionBarPlacement.OnBar
             enabled: !sync.busy && !choicePage.loading && sections.count() > 0
             onTriggered: choicePage.save()
