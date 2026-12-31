@@ -26,8 +26,8 @@ add_library(synccore STATIC src/SyncController.cpp src/RememberStore.cpp src/Rem
 target_include_directories(synccore PUBLIC src)
 target_link_libraries(synccore PUBLIC mbedtls_bundled z)
 
-qt4_wrap_cpp(APP_MOC src/BackgroundTimer.h)
-add_executable(syncberry src/main.cpp src/BackgroundTimer.cpp ${APP_MOC})
+qt4_wrap_cpp(APP_MOC src/BackgroundTimer.h src/KeySharing.h)
+add_executable(syncberry src/main.cpp src/BackgroundTimer.cpp src/KeySharing.cpp ${APP_MOC})
 target_link_libraries(syncberry PRIVATE synccore
     bbcascades bbpim bbsystem bbdata bb QtDeclarative QtScript QtSvg QtSql QtXmlPatterns QtGui QtNetwork socket QtCore)
 

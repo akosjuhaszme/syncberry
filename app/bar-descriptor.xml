@@ -2,7 +2,7 @@
 <qnx xmlns="http://www.qnx.com/schemas/application/1.0">
     <id>com.github.akosjuhaszme.syncberry</id>
     <name>SyncBerry</name>
-    <versionNumber>0.10.1</versionNumber>
+    <versionNumber>0.11.0</versionNumber>
     <!-- Without this the packager silently drops entryPoint and invoke-target. -->
     <platformVersion>10.3.0</platformVersion>
     <buildId>1</buildId>
@@ -34,6 +34,16 @@
         <filter>
             <action>bb.action.system.TIMER_FIRED</action>
             <mime-type>application/vnd.blackberry.system.event.TIMER_FIRED</mime-type>
+        </filter>
+    </invoke-target>
+    <!-- DayBerry asks here for the Notion key; src/KeySharing.cpp asks the user. -->
+    <invoke-target id="com.github.akosjuhaszme.syncberry.key" system="false">
+        <invoke-target-type>application</invoke-target-type>
+        <invoke-target-name>SyncBerry</invoke-target-name>
+        <entry-point-id>SyncBerryUi</entry-point-id>
+        <filter>
+            <action>bb.action.OPEN</action>
+            <mime-type>application/vnd.syncberry.notion-key-request</mime-type>
         </filter>
     </invoke-target>
     <icon>
