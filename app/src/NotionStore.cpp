@@ -17,7 +17,7 @@ static const char *kCopySuffix = " (phone version)";
 // SyncBerry wrote last, "notionHidden/<page id>" = deleted on the phone.
 
 NotionStore::NotionStore(NotebookService *service)
-    : m_service(service), m_inbox(service, "notion")
+    : m_service(service), m_inbox(service, "notion", "Notion")
 {
 }
 
@@ -145,20 +145,23 @@ int NotionStore::restoreDeleted()
     return hidden.size();
 }
 
-// Up to 0.12.0 the notes were in a folder of their own, where they looked like tasks.
-void NotionStore::leaveFolder(QString *log)
+// Up to 0.11.0 the notes were in the built-in folder, in 0.12.0 in one for tasks.
+void NotionStore::bringNotes(QString *log)
 {
+    m_inbox.makeFolder(log);
     int count = 0;
+    bool all = true;
     const QStringList pages = keysOf("notionEntry");
     for (int i = 0; i < pages.size(); ++i) {
         const QString baseKey = "notionBase/" + pages.at(i), entryKey = "notionEntry/" + pages.at(i);
         const QVariantMap base = m_settings.value(baseKey).toMap();
         const NotebookEntry old = m_service->notebookEntry(NotebookEntryId(m_settings.value(entryKey).toString()));
-        if (!isOurs(old, base) || !old.attachments().isEmpty() || !m_inbox.inOldFolder(old))
+        if (!isOurs(old, base) || !old.attachments().isEmpty() || !m_inbox.mustMove(old))
             continue;
-        const NotebookEntry copy = m_inbox.goHome(old);
+        const NotebookEntry copy = m_inbox.bring(old);
         if (!copy.isValid()) {
             *log += QString("Could not be moved to the notes: %1\n").arg(old.title());
+            all = false;
             continue;
         }
         QVariantMap moved = base; // the rest stays, so edits are still seen
@@ -170,18 +173,21 @@ void NotionStore::leaveFolder(QString *log)
             m_settings.setValue(baseKey, base);
             m_settings.setValue(entryKey, old.id().toString());
             m_service->deleteNotebookEntry(copy.id());
+            all = false;
             continue;
         }
         ++count;
     }
     if (count)
-        *log += QString("%1 Notion notes are real notes in Remember again.\n").arg(count);
-    m_inbox.leaveFolder(log);
+        *log += QString("%1 Notion notes moved to their folder under Notes.\n").arg(count);
+    if (all)
+        m_inbox.brought();
+    m_inbox.emptyOld(log);
 }
 
 void NotionStore::fillJob(NotionJob *job, QString *log)
 {
-    leaveFolder(log);
+    bringNotes(log);
     job->fresh = m_inbox.take(log);
     job->parent = m_settings.value("notionParent").toString().section('|', 0, 0);
     job->choice = SyncChoice::load("notion");
@@ -327,7 +333,7 @@ bool NotionStore::write(const NotionPage &page, QString *log)
         entry.setTitle(page.title);
         entry.setDescription(d);
         entry.setStatus(NotebookEntryStatus::NotActionable);
-        r = m_service->addNotebookEntry(&entry, m_service->defaultNotesNotebook().id());
+        r = m_service->addNotebookEntry(&entry, m_inbox.folder());
     }
     if (r != NotebookServiceResult::Success) {
         *log += QString("Error (%1) at: %2\n").arg(int(r)).arg(page.title);

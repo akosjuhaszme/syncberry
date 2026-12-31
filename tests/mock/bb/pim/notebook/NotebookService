@@ -64,7 +64,12 @@ public:
     QList<int> m_attachments;
 };
 
+struct NotebookDomain { enum Type { Tasks = 1, Notes = 2 }; };
+
 struct Notebook {
+    Notebook(NotebookDomain::Type d = NotebookDomain::Tasks) : m_domain(d) {}
+    NotebookDomain::Type m_domain;
+    NotebookDomain::Type domain() const { return m_domain; }
     NotebookId m_id;
     QString m_name;
     bool isValid() const { return m_id.isValid(); }
@@ -81,10 +86,11 @@ struct NotebookEntryFilter {
 class NotebookService
 {
 public:
-    NotebookService() : refuseAdds(false), m_clock(QDate(2026, 12, 1), QTime(8, 0)), m_nextBook(3)
+    NotebookService() : refuseAdds(false), onlyTaskFolders(false), m_clock(QDate(2026, 12, 1), QTime(8, 0)), m_nextBook(3)
     {
         books["1"].m_id = NotebookId("1");
         books["2"].m_id = NotebookId("2");
+        books["2"].m_domain = NotebookDomain::Notes;
     }
     Notebook defaultNotebook() const { return books["1"]; }
     Notebook defaultNotesNotebook() const { return books["2"]; }
@@ -92,6 +98,11 @@ public:
     QList<Notebook> notebooks() const { return books.values(); }
     NotebookServiceResult::Type addNotebook(Notebook *n, int)
     {
+        foreach (const Notebook &b, books)
+            if (b.m_name == n->m_name)
+                return NotebookServiceResult::Fail;
+        if (onlyTaskFolders)
+            n->m_domain = NotebookDomain::Tasks;
         n->m_id = NotebookId(QString::number(m_nextBook++));
         books[n->m_id.id] = *n;
         return NotebookServiceResult::Success;
@@ -138,7 +149,7 @@ public:
 
     QMap<QString, Notebook> books;
     QMap<QString, NotebookEntry> entries;
-    bool refuseAdds;
+    bool refuseAdds, onlyTaskFolders;
 
 private:
     QDateTime m_clock;

@@ -33,37 +33,46 @@ struct NewNoteResult {
 // Ids of all entries that belong to a task, page or record of one of the services.
 QSet<QString> linkedEntries();
 
-// Notes of one service in Remember. Only the built-in notes folder of Remember holds real notes
-// (in all others they look like tasks), so the notes of every service are there. A new one goes
-// to the service whose tag is written in it: "#notion", "#icloud". Remember's own tags would be
-// nicer, but apps can neither read nor set them.
+// The folder in Remember with the notes of one service. What the user adds there becomes a new
+// note of the service. Remember knows folders for tasks and folders for notes; which one it is
+// can only be said when it is made. Up to 0.12.0 it was one for tasks, which is emptied now.
+// If the phone makes no folder for notes, the built-in one is used, and only notes with the tag
+// "#notion" or "#icloud" in the text are sent. That tag also works there otherwise.
 class NoteInbox
 {
 public:
-    // kind: the tag, and the settings: "<kind>New/<entry id>" = state, "inbox/<kind>" = the folder
-    // of its own that the service had up to 0.12.0
-    NoteInbox(bb::pim::notebook::NotebookService *service, const char *kind)
-        : m_service(service), m_kind(kind) {}
+    // kind: the tag, and used in the settings: "inbox/<kind>" = folder id, "inboxOld/<kind>" =
+    // the folder for tasks, "<kind>New/<entry id>" = state
+    NoteInbox(bb::pim::notebook::NotebookService *service, const char *kind, const char *name)
+        : m_service(service), m_kind(kind), m_name(name) {}
 
+    void makeFolder(QString *log);
+    // Where notes go: the built-in notes folder if there is no other.
+    bb::pim::notebook::NotebookId folder() const;
     // What is waiting. Call right before the notes are sent: they count as sent from now on.
     QList<NewNote> take(QString *log);
     // Marks a sent entry with this first line. The result is invalid if it was not sent, or
     // could not be marked; the note then arrives from the service like any other.
     bb::pim::notebook::NotebookEntry settle(const NewNoteResult &result, const QString &mark, QString *log);
 
-    // Emptying the old folder: goHome() each linked note, link the copy, delete the old one,
-    // then leaveFolder() for all others.
-    bool inOldFolder(const bb::pim::notebook::NotebookEntry &note) const;
-    bb::pim::notebook::NotebookEntry goHome(const bb::pim::notebook::NotebookEntry &note, bool withTag = false);
-    void leaveFolder(QString *log);
+    // Moving notes to the folder: bring() each linked one that mustMove(), link the copy, delete
+    // the old one, then emptyOld() for what is not linked.
+    bool mustMove(const bb::pim::notebook::NotebookEntry &note) const;
+    bb::pim::notebook::NotebookEntry bring(const bb::pim::notebook::NotebookEntry &note);
+    void emptyOld(QString *log);
+    void brought(); // from now on the user may move notes elsewhere
 
 private:
     QString stateKey(const QString &entry) const;
+    bool ownFolder() const;
+    bb::pim::notebook::NotebookEntry copyTo(const bb::pim::notebook::NotebookEntry &note, const QString &text,
+                                            const bb::pim::notebook::NotebookId &folder);
     NewNote read(const bb::pim::notebook::NotebookEntry &entry, bool *tagged = 0) const;
     bool remove(const bb::pim::notebook::NotebookEntry &entry);
 
     bb::pim::notebook::NotebookService *m_service;
     QString m_kind;
+    const char *m_name;
     QSettings m_settings;
 };
 
