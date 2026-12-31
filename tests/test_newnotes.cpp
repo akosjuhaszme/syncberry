@@ -1,0 +1,239 @@
+// SPDX-License-Identifier: MIT
+// New notes written on the phone going to a fake Notion, with a fake Remember.
+#include "NotionFetch.h"
+#include "NotionStore.h"
+#include "RememberStore.h"
+#include "TickTickParse.h"
+#include "TlsHttp.h"
+#include "check.h"
+
+#include <QCoreApplication>
+#include <QTemporaryDir>
+
+using namespace bb::pim::notebook;
+
+QString rememberPlainText(const NotebookEntry &entry) { return entry.description().text(); }
+
+static const char *kHome = "11111111-1111-1111-1111-111111111111";
+static const char *kOther = "22222222-2222-2222-2222-222222222222";
+static const char *kNew = "33333333-3333-3333-3333-333333333333";
+
+static const char *kText = "44444444-4444-4444-4444-444444444444";
+
+static struct {
+    bool internal;         // the token may not make top-level pages
+    int status;            // the answer to a new page
+    bool made;             // Notion has the new page
+    int unreadable;        // status for reading kOther
+    QList<QByteArray> posts;
+} notion;
+
+static std::string pageJson(const char *id, const char *title, const char *parent)
+{
+    const QByteArray now = QDateTime::currentDateTime().toUTC().toString("yyyy-MM-ddTHH:mm:ss.000Z").toLatin1();
+    return (QByteArray("{\"object\":\"page\",\"id\":\"") + id + "\",\"created_time\":\"" + now
+            + "\",\"last_edited_time\":\"2026-12-30T10:00:00.000Z\",\"in_trash\":false,\"parent\":{\"type\":\"" + parent
+            + "\"},\"properties\":{\"title\":{\"type\":\"title\",\"title\":[{\"plain_text\":\"" + title + "\"}]}}}").constData();
+}
+
+void tlsHttpClose() {}
+
+TlsHttpResult tlsHttpRequest(const std::string &method, const std::string &, const std::string &path,
+                             const std::vector<std::string> &, const std::string &body, const std::string &, int)
+{
+    TlsHttpResult r;
+    r.status = 200;
+    if (path == "/v1/pages") {
+        CHECK(method == "POST");
+        notion.posts << QByteArray(body.data(), int(body.size()));
+        r.status = notion.internal && notion.posts.last().contains("workspace") ? 400 : notion.status;
+        r.body = r.status != 200 ? std::string("{}") : pageJson(notion.posts.last().contains("Shopping") ? kNew : kText, "Shopping", "page_id");
+        if (r.status == 200 && notion.posts.last().contains("Shopping"))
+            notion.made = true;
+    } else if (path == "/v1/search") {
+        r.body = "{\"results\":[" + pageJson(kHome, "Home", "workspace") + "," + pageJson(kOther, "Trip", "page_id")
+            + (notion.made ? "," + pageJson(kNew, "Shopping", "page_id") : std::string()) + "],\"has_more\":false}";
+    } else if (path.find(kOther) != std::string::npos && notion.unreadable) {
+        r.status = notion.unreadable;
+        r.body = "{}";
+    } else {
+        r.body = "{\"object\":\"page_markdown\",\"markdown\":\"milk\\nbread\",\"truncated\":false,\"unknown_block_ids\":[]}";
+    }
+    return r;
+}
+
+struct Phone {
+    NotebookService remember;
+    NotionStore store;
+    QString log;
+    NotionResult last;
+    Phone() : store(&remember)
+    {
+        QSettings().clear();
+        notion.status = 200;
+        notion.made = false;
+        notion.internal = false;
+        notion.unreadable = 0;
+        notion.posts.clear();
+    }
+    void sync()
+    {
+        log.clear();
+        NotionJob job;
+        job.token = "t";
+        job.budgetMs = 60000;
+        store.checkPhone(&log);
+        store.fillJob(&job, &log);
+        last = notionFetch(job);
+        store.apply(last, &log);
+    }
+    QString inbox() const
+    {
+        foreach (const Notebook &n, remember.books)
+            if (n.name() == QString::fromUtf8("New note \xE2\x86\x92 Notion"))
+                return n.id().toString();
+        return QString();
+    }
+    QString add(const char *title, const char *text)
+    {
+        NotebookEntry e;
+        NotebookEntryDescription d;
+        d.setText(text);
+        e.setTitle(title);
+        e.setDescription(d);
+        remember.addNotebookEntry(&e, NotebookId(inbox()));
+        return e.id().toString();
+    }
+    QList<NotebookEntry> in(const QString &folder) const
+    {
+        NotebookEntryFilter f;
+        f.setParentNotebookId(NotebookId(folder));
+        return remember.notebookEntries(f);
+    }
+    int count(const char *title) const
+    {
+        int n = 0;
+        foreach (const NotebookEntry &e, remember.entries)
+            n += e.title() == title;
+        return n;
+    }
+};
+
+static void testSent()
+{
+    Phone p;
+    p.sync();
+    CHECK(!p.inbox().isEmpty() && notion.posts.isEmpty());
+    CHECK(p.last.parents.size() == 2 && p.last.parents.first() == QString(kHome) + "|Home");
+    p.add("Shopping", "milk\nbread");
+    p.add("", "Only a text\nmore");
+    p.sync();
+    CHECK(notion.posts.size() == 2 && p.in(p.inbox()).isEmpty());
+    const QByteArray sent = notion.posts.at(0) + notion.posts.at(1);
+    CHECK(sent.contains("workspace") && sent.contains("Shopping") && sent.contains("milk") && sent.contains("Only a text"));
+    p.sync();
+    p.sync();
+    CHECK(notion.posts.size() == 2 && p.count("Shopping") == 1);
+    foreach (const NotebookEntry &e, p.remember.entries)
+        CHECK(e.parentNotebookId().toString() == "2" && e.description().text().startsWith(QString::fromUtf8("\xE2\x80\x94 Notion")));
+}
+
+static void testWhere()
+{
+    Phone p;
+    notion.internal = true;
+    p.sync();
+    p.add("Shopping", "milk");
+    p.add("Second", "x");
+    p.sync(); // the only top-level page takes them
+    CHECK(notion.posts.size() == 3 && notion.posts.at(0).contains("workspace"));
+    CHECK(notion.posts.at(1).contains(kHome) && notion.posts.at(2).contains(kHome) && p.in(p.inbox()).isEmpty());
+
+    Phone q;
+    q.sync();
+    QSettings().setValue("notionParent", QString(kOther) + "|Trip");
+    q.add("Shopping", "milk");
+    q.sync();
+    CHECK(notion.posts.size() == 1 && notion.posts.first().contains(kOther) && !q.last.needsParent);
+}
+
+static void testRefused()
+{
+    Phone p;
+    p.sync();
+    const QString id = p.add("Shopping", "milk");
+    notion.status = 403; // may be allowed later
+    QSettings().setValue("notionParent", QString(kHome) + "|Home");
+    p.sync();
+    CHECK(notion.posts.size() == 1 && p.log.contains("Insert") && p.in(p.inbox()).size() == 1);
+    notion.status = 400; // never this text
+    p.sync();
+    p.sync();
+    CHECK(notion.posts.size() == 2 && p.in(p.inbox()).size() == 1);
+    p.remember.entries[id].m_description.setText("oat milk");
+    notion.status = 200;
+    p.sync();
+    CHECK(notion.posts.size() == 3 && p.in(p.inbox()).isEmpty() && p.count("Shopping") == 1);
+}
+
+static void testLostAnswer()
+{
+    Phone p;
+    p.sync();
+    p.add("Shopping", "milk\nbread");
+    notion.status = 502;
+    p.sync();
+    CHECK(notion.posts.size() == 1 && p.in(p.inbox()).size() == 1); // not repeated by itself
+    notion.made = true; // it did arrive
+    p.sync();
+    CHECK(notion.posts.size() == 1 && p.in(p.inbox()).isEmpty() && p.count("Shopping") == 1);
+}
+
+static void testKept()
+{
+    Phone p;
+    p.sync();
+    const QString file = p.add("Photo", "x");
+    p.remember.entries[file].m_attachments << 1;
+    const QString done = p.add("Done", "x");
+    p.remember.entries[done].m_status = NotebookEntryStatus::Completed;
+    p.sync();
+    CHECK(notion.posts.isEmpty() && p.log.contains("attachment") && p.in(p.inbox()).size() == 2);
+    p.sync();
+    CHECK(p.log.isEmpty());
+
+    // Remember refuses the note: the page is not made again, it arrives as any other.
+    Phone q;
+    q.sync();
+    q.add("Shopping", "milk\nbread");
+    q.remember.refuseAdds = true;
+    q.sync();
+    q.remember.refuseAdds = false;
+    q.sync();
+    CHECK(notion.posts.size() == 1 && q.in(q.inbox()).isEmpty() && q.count("Shopping") == 1);
+}
+
+static void testUnread()
+{
+    Phone p;
+    notion.unreadable = 400;
+    p.sync();
+    CHECK(p.last.failed == 1 && p.last.unread.size() == 1 && p.last.unread.first().startsWith("Trip ("));
+}
+
+int main(int argc, char **argv)
+{
+    QTemporaryDir home;
+    QCoreApplication app(argc, argv);
+    QCoreApplication::setOrganizationName("test");
+    QCoreApplication::setApplicationName("newnotes");
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, home.path());
+    testSent();
+    testWhere();
+    testRefused();
+    testLostAnswer();
+    testKept();
+    testUnread();
+    return result("newnotes");
+}

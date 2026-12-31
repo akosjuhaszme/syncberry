@@ -4,6 +4,7 @@
 
 #include <QRegExp>
 #include <QStringList>
+#include <QUuid>
 #include <QVariantList>
 
 static const size_t kMaxDocument = 4 * 1024 * 1024;
@@ -197,6 +198,88 @@ QString icText(const QVariantMap &record, const char *name)
 static QString number(const QVariant &v)
 {
     return QString::number(v.toDouble(), 'f', 0);
+}
+
+static void putNumber(std::string *out, quint64 v)
+{
+    for (; v >= 0x80; v >>= 7)
+        *out += char((v & 0x7f) | 0x80);
+    *out += char(v);
+}
+
+static void put(std::string *out, int field, quint64 v)
+{
+    putNumber(out, quint64(field) << 3);
+    putNumber(out, v);
+}
+
+static void put(std::string *out, int field, const std::string &bytes)
+{
+    putNumber(out, (quint64(field) << 3) | 2);
+    putNumber(out, bytes.size());
+    *out += bytes;
+}
+
+// A piece of the text's history: who wrote it, how long it is and which piece follows.
+static std::string piece(quint64 writer, quint64 clock, quint64 length, int next)
+{
+    std::string id, s;
+    put(&id, 1, writer);
+    put(&id, 2, clock);
+    put(&s, 1, id);
+    put(&s, 2, length);
+    put(&s, 3, id);
+    if (next)
+        put(&s, 5, quint64(next));
+    return s;
+}
+
+// NoteStoreProto. Without the history (fields 3 and 4 of the note) an iPhone shows nothing.
+QByteArray icNoteDocument(const QString &title, const QString &text)
+{
+    QString all = title.simplified() + "\n" + (text.trimmed().isEmpty() ? QString() : text.trimmed() + "\n");
+    all.replace("\r\n", "\n").replace('\r', '\n');
+    for (int i = all.size() - 1; i >= 0; --i)
+        if ((all.at(i).unicode() < 32 && all.at(i) != '\n' && all.at(i) != '\t') || all.at(i).unicode() == 0x7f
+                || all.at(i).unicode() == 0xfffc) // stands for an attachment
+            all.remove(i, 1);
+    const QByteArray utf8 = all.toUtf8();
+    if (utf8.size() > 60 * 1024)
+        return QByteArray();
+
+    std::string note;
+    put(&note, 2, std::string(utf8.constData(), utf8.size()));
+    put(&note, 3, piece(0, 0, 0, 1));
+    put(&note, 3, piece(1, 0, quint64(all.size()), 2));
+    put(&note, 3, piece(0, 0xffffffffu, 0, 0));
+    const QByteArray id = QUuid::createUuid().toRfc4122();
+    std::string writer, clock, writers;
+    put(&writer, 1, std::string(id.constData(), id.size()));
+    put(&clock, 1, quint64(all.size()));
+    put(&writer, 2, clock);
+    clock.clear();
+    put(&clock, 1, quint64(1));
+    put(&writer, 2, clock);
+    put(&writers, 1, writer);
+    put(&note, 4, writers);
+    for (int start = 0; start < all.size(); ) {
+        const int end = all.indexOf('\n', start) + 1;
+        std::string style, run;
+        put(&style, 1, quint64(start ? 3 : 0)); // body, title
+        put(&style, 2, quint64(4));             // natural alignment
+        put(&run, 1, quint64(end - start));
+        put(&run, 2, style);
+        put(&note, 5, run);
+        start = end;
+    }
+    std::string document, store;
+    put(&document, 1, quint64(0));
+    put(&document, 2, quint64(0));
+    put(&document, 3, note);
+    put(&store, 1, quint64(0));
+    put(&store, 2, document);
+    const std::string packed = deflateBytes(store);
+    return QByteArray(packed.data(), int(packed.size())).toBase64();
 }
 
 static QString document(const QVariantMap &record, const char *name, IcItem *item)

@@ -17,8 +17,12 @@ g++ $flags -Itests/mock tests/test_ticktick.cpp $src/TickTickParse.cpp $src/Tick
 g++ $flags tests/test_notion.cpp $src/NotionParse.cpp $src/NotionEdit.cpp $qt -o "$out/notion"
 "$out/notion"
 # shellcheck disable=SC2086
-g++ $flags -Itests/mock tests/test_icloudstore.cpp $src/IcloudStore.cpp $src/TickTickParse.cpp $qt -o "$out/icloudstore"
+g++ $flags -Itests/mock tests/test_icloudstore.cpp $src/IcloudStore.cpp $src/NoteInbox.cpp $src/TickTickParse.cpp $qt -o "$out/icloudstore"
 "$out/icloudstore"
+# shellcheck disable=SC2086
+g++ $flags -Itests/mock tests/test_newnotes.cpp $src/NoteInbox.cpp $src/NotionStore.cpp $src/NotionFetch.cpp $src/NotionParse.cpp \
+    $src/NotionEdit.cpp $src/TickTickParse.cpp $qt -o "$out/newnotes"
+"$out/newnotes"
 # shellcheck disable=SC2086
 g++ $flags -Itests/mock tests/test_rememberexport.cpp $src/RememberExport.cpp $qt -o "$out/rememberexport"
 "$out/rememberexport"

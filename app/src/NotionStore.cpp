@@ -16,6 +16,11 @@ static const char *kCopySuffix = " (phone version)";
 // Settings: "notionEntry/<page id>" = entry id, "notionBase/<page id>" = what
 // SyncBerry wrote last, "notionHidden/<page id>" = deleted on the phone.
 
+NotionStore::NotionStore(NotebookService *service)
+    : m_service(service), m_inbox(service, "notion", "New note \xE2\x86\x92 Notion")
+{
+}
+
 static QString contentHash(const NotebookEntry &entry)
 {
     return notionHash(entry.title(), rememberPlainText(entry));
@@ -41,18 +46,6 @@ bool NotionStore::isOurs(const NotebookEntry &entry, const QVariantMap &base) co
             || entry.title().simplified() == base.value("title").toString().simplified()
             || contentHash(entry) == base.value("hash").toString()
             || oldHash(entry) == base.value("hash").toString());
-}
-
-QSet<QString> NotionStore::linkedEntries() const
-{
-    QSet<QString> ids;
-    static const char *const groups[] = { "entry", "notionEntry", "icEntry" };
-    for (int g = 0; g < 3; ++g) {
-        const QStringList keys = keysOf(groups[g]);
-        for (int i = 0; i < keys.size(); ++i)
-            ids.insert(m_settings.value(QString("%1/%2").arg(groups[g], keys.at(i))).toString().section('|', 0, 0));
-    }
-    return ids;
 }
 
 void NotionStore::save(const QString &pageId, const NotebookEntry &entry, const QString &edited)
@@ -152,8 +145,11 @@ int NotionStore::restoreDeleted()
     return hidden.size();
 }
 
-void NotionStore::fillJob(NotionJob *job) const
+void NotionStore::fillJob(NotionJob *job, QString *log)
 {
+    m_inbox.makeFolder(log);
+    job->fresh = m_inbox.take(log);
+    job->parent = m_settings.value("notionParent").toString().section('|', 0, 0);
     const QStringList pages = keysOf("notionEntry");
     for (int i = 0; i < pages.size(); ++i) {
         const QVariantMap base = m_settings.value("notionBase/" + pages.at(i)).toMap();
@@ -195,6 +191,20 @@ QList<NotionEdit> NotionStore::phoneEdits() const
         out << edit;
     }
     return out;
+}
+
+void NotionStore::noteCreated(const NewNoteResult &made, QString *log)
+{
+    const NotebookEntry note = m_inbox.settle(made, notionNoteText(QString()).trimmed(), log);
+    if (!made.remote.isEmpty())
+        *log += QString("New page in Notion: %1\n").arg(made.note.title);
+    if (!note.isValid())
+        return;
+    save(made.remote, note, QString()); // read the page next time
+    const QString key = "notionBase/" + made.remote;
+    QVariantMap base = m_settings.value(key).toMap();
+    base.insert("hash", notionHash(made.note.title, notionNoteText(made.note.text)));
+    m_settings.setValue(key, base);
 }
 
 void NotionStore::noteSent(const NotionSent &sent, QString *log)
@@ -311,6 +321,8 @@ int NotionStore::apply(const NotionResult &result, QString *log)
     int failed = 0;
     for (int i = 0; i < result.sent.size(); ++i)
         noteSent(result.sent.at(i), log);
+    for (int i = 0; i < result.created.size(); ++i)
+        noteCreated(result.created.at(i), log);
     for (int i = 0; i < result.changed.size(); ++i)
         failed += !write(result.changed.at(i), log);
     for (int i = 0; i < result.trashed.size(); ++i)

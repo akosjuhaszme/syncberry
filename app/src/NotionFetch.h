@@ -2,6 +2,7 @@
 #ifndef NOTIONFETCH_H
 #define NOTIONFETCH_H
 
+#include "NoteInbox.h"
 #include "NotionParse.h"
 
 #include <QByteArray>
@@ -34,8 +35,11 @@ struct NotionJob {
     QSet<QString> skip;           // deleted on the phone
     QSet<QString> unshared;       // known pages not to be asked for one by one again
     QList<NotionEdit> edits;      // to be sent to Notion
+    QList<NewNote> fresh;         // written on the phone, to become new pages
+    QString parent;               // id of the page they go under, may be empty
+    bool askOwner;                // find out what kind of token it is
     int budgetMs;                 // starts no further request after this time
-    NotionJob() : budgetMs(0) {}
+    NotionJob() : askOwner(false), budgetMs(0) {}
 };
 
 struct NotionResult {
@@ -44,11 +48,16 @@ struct NotionResult {
     QSet<QString> seen;         // every page shared with the connection
     QStringList trashed;        // known pages that are in Notion's trash
     QStringList unshared;       // known pages the connection cannot see any more
+    QList<NewNoteResult> created;
+    QStringList parents;        // "<id>|<title>" of the pages new ones could go under
+    bool needsParent;           // there are new notes, but no page for them was chosen
+    QString owner;              // "workspace" = an internal connection, sees only shared pages
     int waiting;                // changed pages left for the next sync
     int failed;                 // pages that could not be read
+    QStringList unread;         // their titles, each with the reason
     QString error;              // the list of pages could not be read
     QString tlsInfo;
-    NotionResult() : waiting(0), failed(0) {}
+    NotionResult() : needsParent(false), waiting(0), failed(0) {}
 };
 
 // Sends the edits, then reads the pages shared with a Notion connection. An edit of

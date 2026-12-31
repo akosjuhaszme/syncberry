@@ -3,6 +3,7 @@
 #define ICLOUDCLIENT_H
 
 #include "IcloudParse.h"
+#include "NoteInbox.h"
 #include "TlsHttp.h"
 
 #include <QElapsedTimer>
@@ -22,6 +23,7 @@ struct IcJob {
     QVariantMap state;            // the session, see IcClient::state()
     QMap<QString, QString> known; // record name -> stamp of the version on the phone
     QSet<QString> skip;           // deleted on the phone
+    QList<NewNote> fresh;         // written on the phone, to become new notes
     bool notes;                   // notes too, not only reminders
     int budgetMs;                 // starts no further request after this time
     QString from;                 // IcResult::next of the last sync: where to begin
@@ -34,6 +36,7 @@ struct IcResult {
     QStringList empty;            // names of the lists without an open reminder
     QMap<QString, QString> repeats; // reminder -> its repetition in words
     QList<IcItem> items;          // reminders, and new or changed notes
+    QList<NewNoteResult> created;
     int reminders, notes;         // how many Apple has
     int locked;                   // notes locked with a password, never read
     int unreadable;
@@ -99,6 +102,8 @@ private:
     QByteArray longText(const QVariantMap &record);
     bool readable(const Reply &r, const char *what, IcResult *result);
     bool fetchReminders(const IcJob &job, IcResult *result);
+    void createNotes(IcJob *job, IcResult *result);
+    NewNoteResult createNote(const NewNote &note, bool *stop, IcResult *result);
     bool fetchNotes(const IcJob &job, IcResult *result);
     bool lookup(const char *container, const char *zone, const QStringList &records, const QStringList &keys,
                 IcResult *result, QVariantList *out);

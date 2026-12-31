@@ -116,9 +116,11 @@ struct FakeApple : public IcTransport {
     bool deviceTrusted, badCookies, ended, unknownList;
     QStringList calls;
     QByteArray lastQuery;
+    QByteArray created; // the last note made
+    int modifyStatus;
     int slowMs;        // how long the first page of a list takes
     QString firstList; // the list asked for first
-    FakeApple() : deviceTrusted(false), badCookies(false), ended(false), unknownList(false), slowMs(0) {}
+    FakeApple() : deviceTrusted(false), badCookies(false), ended(false), unknownList(false), modifyStatus(200), slowMs(0) {}
 
     static TlsHttpResult answer(int status, const char *headers, const QByteArray &body)
     {
@@ -222,6 +224,13 @@ struct FakeApple : public IcTransport {
         }
         const QByteArray note = "\"recordType\":\"Note\",\"fields\":{\"TitleEncrypted\":{\"value\":\"" + QByteArray("Lista").toBase64()
             + "\",\"type\":\"ENCRYPTED_BYTES\"},\"ModificationDate\":{\"value\":1735776000000}";
+        if (p.endsWith("/modify")) {
+            created = b;
+            return answer(modifyStatus, "", "{\"records\":[{\"recordName\":\"NEW-1\",\"recordType\":\"Note\",\"fields\":{}}]}");
+        }
+        if (p.endsWith("/lookup") && b.contains("NEW-1"))
+            return answer(200, "", created.isEmpty() ? "{\"records\":[{\"recordName\":\"NEW-1\",\"serverErrorCode\":\"NOT_FOUND\"}]}"
+                                                     : "{\"records\":[{\"recordName\":\"NEW-1\"," + note + "}}]}");
         if (p.endsWith("/query"))
             return answer(200, "", "{\"records\":[{\"recordName\":\"N1\"," + note + "}},{\"recordName\":\"N2\"," + note + "}},{\"recordName\":\"SAME\"," + note
                           + "}},{\"recordName\":\"LOCK\",\"recordType\":\"PasswordProtectedNote\",\"fields\":{}},"
@@ -325,6 +334,34 @@ static void testClient()
     // Another account starts from nothing.
     IcClient other(&apple, r.state);
     CHECK(other.signIn("you@example.com", "secret") == IcClient::NeedCode);
+
+    // A note written on the phone.
+    IcJob add;
+    add.state = r.state = again.state();
+    add.budgetMs = 60000;
+    add.known.insert("SAME", "1735776000000");
+    NewNote n;
+    n.uuid = "NEW-1";
+    n.title = "Lista";
+    n.text = QString::fromUtf8("keny\xC3\xA9r\n\nvaj");
+    add.fresh << n;
+    r = IcClient(&apple, add.state).fetch(add);
+    CHECK(r.error.isEmpty() && r.created.size() == 1 && r.created.first().remote == "NEW-1" && r.notes == 3);
+    const QVariantMap record = json.loadFromBuffer(apple.created).toMap().value("operations").toList()
+        .value(0).toMap().value("record").toMap();
+    const QVariantMap body = record.value("fields").toMap().value("TextDataEncrypted").toMap();
+    QString back;
+    CHECK(record.value("recordName").toString() == "NEW-1" && icDocumentText(body.value("value").toByteArray(), true, &back));
+    CHECK(back.trimmed() == "Lista\n" + n.text);
+    // The answer gets lost: it is looked up next time, not made twice.
+    apple.modifyStatus = 503;
+    r = IcClient(&apple, add.state).fetch(add);
+    CHECK(r.created.first().remote.isEmpty() && r.created.first().unclear && r.notes == 3);
+    apple.calls.clear();
+    add.fresh[0].tried = QDateTime::currentDateTime();
+    r = IcClient(&apple, add.state).fetch(add);
+    CHECK(r.created.first().remote == "NEW-1" && apple.calls.filter("/modify").isEmpty());
+    CHECK(icNoteDocument("x", QString(70000, 'a')).isEmpty());
 
     // A server Apple would never name gets no cookies.
     state.insert("database", "p01.icloud.com.evil.example");

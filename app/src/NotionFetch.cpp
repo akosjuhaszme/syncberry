@@ -29,14 +29,17 @@ struct Client {
     int request(const char *method, const QByteArray &path, const QByteArray &json, QVariantMap *reply, QString *error);
 };
 
-// Only what reads is repeated after a server error; the POST here is a search.
+static const char *kPages = "/v1/pages"; // a POST there makes a page, any other one is a search
+
+// Only what reads is repeated after a server error.
 int Client::request(const char *method, const QByteArray &path, const QByteArray &json, QVariantMap *reply, QString *error)
 {
     TlsHttpResult r;
+    const bool creates = !qstrcmp(method, "POST") && path == kPages;
+    const bool reads = qstrcmp(method, "PATCH") != 0 && !creates;
     for (int attempt = 0; ; ++attempt) {
         usleep(kPause * 1000);
         r = tlsHttpRequest(method, kHost, path.constData(), headers, std::string(json.constData(), json.size()), caFile, kTimeout);
-        const bool reads = qstrcmp(method, "PATCH") != 0;
         const bool temporary = r.error.empty() && (r.status == 429 || (reads && r.status >= 500 && r.status <= 599));
         const int wait = r.retryAfter > 0 ? r.retryAfter : 2;
         if (!temporary || attempt == 1 || wait > kMaxWait || clock.elapsed() + wait * 1000 >= budgetMs)
@@ -55,7 +58,7 @@ int Client::request(const char *method, const QByteArray &path, const QByteArray
     if (r.status == 401)
         *error = "the token is invalid or has expired";
     else if (r.status == 403)
-        *error = QString("the connection needs the \"%1 content\" capability").arg(qstrcmp(method, "PATCH") ? "Read" : "Update");
+        *error = QString("the connection needs the \"%1 content\" capability").arg(creates ? "Insert" : reads ? "Read" : "Update");
     else if (r.status != 200)
         *error = QString("HTTP %1 %2").arg(r.status).arg(reply->value("message").toString().left(200));
     else if (!valid)
@@ -189,6 +192,62 @@ static bool sendEdit(Client *http, const NotionEdit &edit, NotionSent *sent)
     return true;
 }
 
+static NewNoteResult notSent(const NewNote &note, const char *why)
+{
+    NewNoteResult out;
+    out.note = note;
+    out.unclear = note.tried.isValid(); // as it was before
+    out.problem = why;
+    return out;
+}
+
+// Makes the page for a new note. parent: empty for the top level of the private section,
+// which only a personal access token may do.
+// pages: the ones Notion just listed.
+static NewNoteResult createPage(Client *http, const NewNote &note, const QString &parent, const QList<NotionPage> &pages)
+{
+    NewNoteResult out;
+    out.note = note;
+    // The answer to an earlier attempt got lost: Notion may have the page.
+    for (int i = 0; i < pages.size() && note.tried.isValid(); ++i) {
+        const QDateTime made = ttParseDate(pages.at(i).created);
+        if (pages.at(i).title == note.title && made.isValid() && note.tried.secsTo(made) > -120) {
+            out.remote = pages.at(i).id;
+            return out;
+        }
+    }
+    QVariantMap under, content, part, property, properties, body, reply;
+    if (parent.isEmpty()) {
+        under.insert("type", "workspace");
+        under.insert("workspace", true);
+    } else {
+        under.insert("type", "page_id");
+        under.insert("page_id", parent);
+    }
+    content.insert("content", note.title);
+    part.insert("text", content);
+    property.insert("title", QVariantList() << part);
+    properties.insert("title", property);
+    body.insert("parent", under);
+    body.insert("properties", properties);
+    if (!note.text.isEmpty())
+        body.insert("markdown", notionFromText(note.text));
+    const int status = http->request("POST", kPages, ttToJson(body), &reply, &out.problem);
+    if (status == 200) {
+        out.remote = reply.value("id").toString();
+        if (isId(out.remote))
+            return out;
+        out.remote.clear();
+        out.problem = "Notion's answer names no page";
+    }
+    if (status == 404)
+        out.problem = "the page chosen for new notes is not shared with the connection";
+    out.status = status;
+    out.unclear = status == 0 || status == 200 || status >= 500;
+    out.keepTrying = status != 400;
+    return out;
+}
+
 NotionResult notionFetch(const NotionJob &job)
 {
     NotionResult result;
@@ -211,6 +270,9 @@ NotionResult notionFetch(const NotionJob &job)
     }
 
     QList<NotionPage> changed;
+    QList<NotionPage> unknown; // not on the phone yet
+    QStringList top, others;
+    QString onlyTop, named;
     QString cursor;
     bool complete = false;
     for (int n = 0; n < kMaxLists && !complete; ++n) {
@@ -223,14 +285,24 @@ NotionResult notionFetch(const NotionJob &job)
         QVariantMap reply;
         const int status = http.request("POST", "/v1/search", query + "}", &reply, &result.error);
         result.tlsInfo = http.tlsInfo;
-        if (status != 200)
+        if (status != 200) {
+            for (int i = 0; i < job.fresh.size(); ++i)
+                result.created << notSent(job.fresh.at(i), "no answer from Notion");
             return result;
+        }
         const QVariantList list = reply.value("results").toList();
         for (int i = 0; i < list.size(); ++i) {
             const NotionPage p = notionParsePage(list.at(i).toMap());
             if (!isId(p.id) || result.seen.contains(p.id))
                 continue;
             result.seen.insert(p.id);
+            if (!p.trashed && !p.inDatabase) {
+                (p.topLevel ? top : others) << p.id + "|" + p.title;
+                if (p.title.compare("SyncBerry", Qt::CaseInsensitive) == 0)
+                    named = p.id;
+            }
+            if (!p.trashed && !job.known.contains(p.id) && !job.skip.contains(p.id))
+                unknown << p;
             if (p.trashed) {
                 if (job.known.contains(p.id))
                     result.trashed << p.id;
@@ -247,6 +319,42 @@ NotionResult notionFetch(const NotionJob &job)
             break;
     }
 
+    if (job.askOwner && http.timeLeft()) {
+        QVariantMap me;
+        QString ignored;
+        if (http.request("GET", "/v1/users/me", QByteArray(), &me, &ignored) == 200)
+            result.owner = me.value("bot").toMap().value("owner").toMap().value("type").toString();
+        if (result.owner.isEmpty())
+            result.owner = "unknown";
+    }
+    result.parents = top + others;
+    if (complete && top.size() == 1)
+        onlyTop = top.first().section('|', 0, 0);
+    QString parent = !job.parent.isEmpty() ? job.parent : named;
+    bool topLevel = !isId(parent);
+    for (int i = 0; i < job.fresh.size(); ++i) {
+        NewNoteResult made;
+        if (result.needsParent || !http.timeLeft()) {
+            result.created << notSent(job.fresh.at(i), result.needsParent ? "choose the Notion page for new notes in the menu" : "no time left");
+            continue;
+        }
+        made = createPage(&http, job.fresh.at(i), topLevel ? QString() : parent, unknown);
+        if (topLevel && (made.status == 400 || made.status == 403)) { // an internal connection
+            topLevel = false;
+            parent = onlyTop;
+            result.needsParent = !isId(parent);
+            --i; // once more, now under a page
+            continue;
+        }
+        result.created << made;
+        for (int k = changed.size() - 1; k >= 0 && !made.remote.isEmpty(); --k)
+            if (changed.at(k).id == made.remote)
+                changed.removeAt(k);
+        for (int k = unknown.size() - 1; k >= 0 && !made.remote.isEmpty(); --k)
+            if (unknown.at(k).id == made.remote)
+                unknown.removeAt(k);
+    }
+
     for (int i = 0; i < changed.size(); ++i) {
         if (!http.timeLeft()) {
             result.waiting = changed.size() - i;
@@ -258,6 +366,7 @@ NotionResult notionFetch(const NotionJob &job)
         const int status = readText(&http, p.id, &markdown, &p.text, &truncated, &error);
         if (status != 200) {
             ++result.failed;
+            result.unread << p.title + " (" + error + ")";
             if (!status) { // no connection: the other pages would fail too
                 result.error = error;
                 result.waiting = changed.size() - i - 1;
