@@ -116,13 +116,6 @@ NavigationPane {
                 onTriggered: sync.restoreDeleted()
             },
             ActionItem {
-                title: qsTr("Save a copy of Remember")
-                imageSource: "asset:///images/ic_backup.png"
-                ActionBar.placement: ActionBarPlacement.InOverflow
-                enabled: !sync.busy
-                onTriggered: sync.saveRemember()
-            },
-            ActionItem {
                 title: qsTr("Copy log")
                 imageSource: "asset:///images/ic_copy.png"
                 ActionBar.placement: ActionBarPlacement.InOverflow
@@ -201,9 +194,10 @@ NavigationPane {
                 }
                 Label {
                     visible: sync.hasNotion || (sync.hasIcloud && sync.icloudNotes)
-                    text: (sync.hasNotion ? qsTr("Your Notion notes are in the Remember folder \"Notion\". What you add there goes to Notion with the next sync.") : "")
-                        + (sync.hasNotion && sync.hasIcloud && sync.icloudNotes ? "\n" : "")
-                        + (sync.hasIcloud && sync.icloudNotes ? qsTr("Your Apple notes are in the folder \"iCloud Notes\". What you add there goes to iCloud with the next sync.") : "")
+                    text: qsTr("Your notes are in Remember under Notes; the first line says where each one is from.") + "\n"
+                        + (!(sync.hasIcloud && sync.icloudNotes) ? qsTr("To send a new note to Notion, write #notion anywhere in it.")
+                           : !sync.hasNotion ? qsTr("To send a new note to Apple Notes, write #icloud anywhere in it.")
+                           : qsTr("To send a new note, write #notion or #icloud anywhere in it."))
                     multiline: true
                 }
                 Label {

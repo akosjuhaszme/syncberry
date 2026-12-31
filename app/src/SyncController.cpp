@@ -961,7 +961,7 @@ void SyncController::saveRemember()
     int entries = 0, attachments = 0;
     const QByteArray text = rememberExport(m_service, now, &entries, &attachments);
     if (text.isEmpty()) {
-        append("Copy of Remember: nothing found to save.");
+        append("Backup: nothing found in Remember.");
         return;
     }
     const QString dir = "/accounts/1000/shared/documents/SyncBerry backup";
@@ -975,10 +975,10 @@ void SyncController::saveRemember()
     file.close();
     if (!written || !file.rename(dir + "/" + name)) {
         file.remove();
-        append("Error: the copy of Remember could not be written. Is the storage full?");
+        append("Error: the backup could not be written. Is the storage full?");
         return;
     }
-    append(QString("Copy of Remember saved: %1 entries, Documents/SyncBerry backup/%2").arg(entries).arg(name)
+    append(QString("Backup saved: %1 tasks and notes, Documents/SyncBerry backup/%2").arg(entries).arg(name)
            + (attachments > 0 ? QString(" (%1 attachments not included)").arg(attachments) : QString()));
 }
 

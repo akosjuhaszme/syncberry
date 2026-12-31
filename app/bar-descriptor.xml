@@ -2,7 +2,7 @@
 <qnx xmlns="http://www.qnx.com/schemas/application/1.0">
     <id>com.github.akosjuhaszme.syncberry</id>
     <name>SyncBerry</name>
-    <versionNumber>0.12.0</versionNumber>
+    <versionNumber>0.13.0</versionNumber>
     <!-- Without this the packager silently drops entryPoint and invoke-target. -->
     <platformVersion>10.3.0</platformVersion>
     <buildId>1</buildId>
@@ -57,7 +57,7 @@
     <permission>run_when_backgrounded</permission>
     <permission>post_notification</permission>
     <permission>access_pimdomain_notebooks</permission>
-    <!-- Only for "Save a copy of Remember" into Documents. -->
+    <!-- Only for "Back up tasks and notes" into Documents. -->
     <permission>access_shared</permission>
     <env var="LD_LIBRARY_PATH" value="app/native/lib:/usr/lib/qt4/lib"/>
 </qnx>

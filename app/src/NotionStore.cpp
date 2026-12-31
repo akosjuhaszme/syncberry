@@ -17,7 +17,7 @@ static const char *kCopySuffix = " (phone version)";
 // SyncBerry wrote last, "notionHidden/<page id>" = deleted on the phone.
 
 NotionStore::NotionStore(NotebookService *service)
-    : m_service(service), m_inbox(service, "notion", "Notion")
+    : m_service(service), m_inbox(service, "notion")
 {
 }
 
@@ -145,42 +145,43 @@ int NotionStore::restoreDeleted()
     return hidden.size();
 }
 
-void NotionStore::bringNotes(QString *log)
+// Up to 0.12.0 the notes were in a folder of their own, where they looked like tasks.
+void NotionStore::leaveFolder(QString *log)
 {
-    if (!m_inbox.mustBring())
-        return;
     int count = 0;
-    bool all = true;
     const QStringList pages = keysOf("notionEntry");
     for (int i = 0; i < pages.size(); ++i) {
-        QVariantMap base = m_settings.value("notionBase/" + pages.at(i)).toMap();
-        const NotebookEntry old = m_service->notebookEntry(
-            NotebookEntryId(m_settings.value("notionEntry/" + pages.at(i)).toString()));
-        if (!isOurs(old, base) || !old.attachments().isEmpty()
-                || old.parentNotebookId().toString() != m_service->defaultNotesNotebook().id().toString())
-            continue; // moved elsewhere by the user
-        const NotebookEntry copy = m_inbox.bring(old);
+        const QString baseKey = "notionBase/" + pages.at(i), entryKey = "notionEntry/" + pages.at(i);
+        const QVariantMap base = m_settings.value(baseKey).toMap();
+        const NotebookEntry old = m_service->notebookEntry(NotebookEntryId(m_settings.value(entryKey).toString()));
+        if (!isOurs(old, base) || !old.attachments().isEmpty() || !m_inbox.inOldFolder(old))
+            continue;
+        const NotebookEntry copy = m_inbox.goHome(old);
         if (!copy.isValid()) {
-            all = false;
+            *log += QString("Could not be moved to the notes: %1\n").arg(old.title());
             continue;
         }
-        base.insert("created", ttFormatDate(copy.creationDateTime())); // the rest stays, so edits are still seen
-        m_settings.setValue("notionBase/" + pages.at(i), base);
-        m_settings.setValue("notionEntry/" + pages.at(i), copy.id().toString());
-        m_service->deleteNotebookEntry(old.id());
+        QVariantMap moved = base; // the rest stays, so edits are still seen
+        moved.insert("created", ttFormatDate(copy.creationDateTime()));
+        m_settings.setValue(baseKey, moved);
+        m_settings.setValue(entryKey, copy.id().toString());
+        m_settings.sync(); // the link must be safe before the old one is gone
+        if (m_service->deleteNotebookEntry(old.id()) != NotebookServiceResult::Success && m_service->notebookEntry(old.id()).isValid()) {
+            m_settings.setValue(baseKey, base);
+            m_settings.setValue(entryKey, old.id().toString());
+            m_service->deleteNotebookEntry(copy.id());
+            continue;
+        }
         ++count;
     }
-    if (all)
-        m_inbox.brought();
-    m_settings.sync();
     if (count)
-        *log += QString("%1 Notion notes moved to the folder Notion.\n").arg(count);
+        *log += QString("%1 Notion notes are real notes in Remember again.\n").arg(count);
+    m_inbox.leaveFolder(log);
 }
 
 void NotionStore::fillJob(NotionJob *job, QString *log)
 {
-    m_inbox.makeFolder(log);
-    bringNotes(log);
+    leaveFolder(log);
     job->fresh = m_inbox.take(log);
     job->parent = m_settings.value("notionParent").toString().section('|', 0, 0);
     job->choice = SyncChoice::load("notion");
@@ -325,9 +326,8 @@ bool NotionStore::write(const NotionPage &page, QString *log)
         entry = NotebookEntry();
         entry.setTitle(page.title);
         entry.setDescription(d);
-        entry.setStatus(m_inbox.folder().toString() == m_service->defaultNotesNotebook().id().toString()
-                            ? NotebookEntryStatus::NotActionable : NotebookEntryStatus::NotCompleted);
-        r = m_service->addNotebookEntry(&entry, m_inbox.folder());
+        entry.setStatus(NotebookEntryStatus::NotActionable);
+        r = m_service->addNotebookEntry(&entry, m_service->defaultNotesNotebook().id());
     }
     if (r != NotebookServiceResult::Success) {
         *log += QString("Error (%1) at: %2\n").arg(int(r)).arg(page.title);
