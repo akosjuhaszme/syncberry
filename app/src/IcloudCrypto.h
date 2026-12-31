@@ -20,6 +20,8 @@ bool srpProve(const std::string &user, const std::string &password, const std::s
 // Empty on error. Needs tlsHttpGlobalInit().
 std::string randomBytes(size_t count);
 
+// Packs as zlib; empty on error.
+std::string deflateBytes(const std::string &in);
 // Unpacks zlib, gzip or raw deflate data; false if damaged or larger than maxSize.
 bool inflateBytes(const std::string &in, size_t maxSize, std::string *out);
 

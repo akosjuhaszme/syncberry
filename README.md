@@ -1,6 +1,6 @@
 # SyncBerry
 
-Native BlackBerry 10 (Cascades) app that syncs [TickTick](https://ticktick.com/), [Notion](https://www.notion.com/) and iCloud (Apple Reminders and Notes, read-only) with **Remember**, the task and note app built into the phone. No new to-do app to learn: your tasks and notes show up where BlackBerry already keeps them.
+Native BlackBerry 10 (Cascades) app that syncs [TickTick](https://ticktick.com/), [Notion](https://www.notion.com/) and iCloud (Apple Reminders and Notes; only new notes are sent there) with **Remember**, the task and note app built into the phone. No new to-do app to learn: your tasks and notes show up where BlackBerry already keeps them.
 
 **A rooted BlackBerry 10 phone with Development Mode is required.** BlackBerry's signing servers are gone, so SyncBerry can only be installed as an unsigned development `.bar`.
 
@@ -29,7 +29,8 @@ Built, but not separately confirmed on the phone yet:
 - New tasks written into a `TickTick: <list>` folder in Remember
 - Due dates and tags edited on the phone
 - Notes edited on the phone changing the Notion page
-- Apple Reminders and Notes arriving from iCloud (one way, nothing is changed in iCloud)
+- Apple Reminders and Notes arriving from iCloud (nothing that exists in iCloud is changed)
+- New notes for Notion and iCloud, written into the folders `New note → Notion` and `New note → iCloud`
 
 ## Setup
 
@@ -39,9 +40,9 @@ Built, but not separately confirmed on the phone yet:
 
 For Notion (optional, also works without TickTick):
 
-1. Create an internal connection at [app.notion.com/developers/connections](https://app.notion.com/developers/connections). In its Configuration tab, allow "Read content", and also "Update content" if notes edited on the phone should change the page in Notion.
-2. Share the pages you want on the phone with it: in the Content access tab, or in the page's ••• menu under Connections. Subpages are included.
-3. Enter the connection's API token in SyncBerry and start a sync.
+1. Create a [personal access token](https://developers.notion.com/guides/get-started/personal-access-tokens). It covers all your pages, new ones too, and expires after a year at most. Allow it to read content, to update content if notes edited on the phone should change the page in Notion, and to insert content if new notes should go there.
+2. Or, if only some pages should ever be visible to the app, create an internal connection at [app.notion.com/developers/connections](https://app.notion.com/developers/connections) instead and share those pages with it: in its Content access tab, or in the page's ••• menu under Connections. Subpages are included.
+3. Enter the token in SyncBerry and start a sync.
 
 For Apple Reminders and Notes (optional, also works alone):
 

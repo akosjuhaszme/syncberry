@@ -658,6 +658,98 @@ bool IcClient::fetchReminders(const IcJob &job, IcResult *result)
     return true;
 }
 
+static QVariantMap typed(const char *type, const QVariant &value)
+{
+    return pair("type", QString(type), "value", value);
+}
+
+// Only ever adds a record of its own, nothing that exists is changed.
+NewNoteResult IcClient::createNote(const NewNote &note, bool *stop, IcResult *result)
+{
+    NewNoteResult out;
+    out.note = note;
+    out.unclear = note.tried.isValid();
+    if (out.unclear) { // the answer to an earlier attempt got lost: Apple may have it
+        const Reply r = query(kNotes, "lookup", pair("records", QVariantList() << pair("recordName", note.uuid), "zoneID", zoneId("Notes")));
+        const QVariantMap found = r.json.value("records").toList().value(0).toMap();
+        if (!readable(r, "Notes", result) || (found.contains("serverErrorCode") && !isMissing(found))) {
+            out.problem = result->error.isEmpty() ? QString("Apple gave no clear answer") : result->error;
+            *stop = true;
+            return out;
+        }
+        if (!isMissing(found) && found.value("recordName").toString() == note.uuid) {
+            out.remote = note.uuid;
+            out.stamp = icParseNote(found).stamp;
+            return out;
+        }
+        out.unclear = false;
+    }
+    const QByteArray document = icNoteDocument(note.title, note.text);
+    if (document.isEmpty()) {
+        out.problem = "it is too long";
+        out.keepTrying = false;
+        return out;
+    }
+    const qint64 now = QDateTime::currentDateTime().toMSecsSinceEpoch();
+    QString snippet = note.text.simplified().left(200);
+    if (snippet.isEmpty())
+        snippet = "No additional text";
+    QVariantMap folder = pair("recordName", QString("DefaultFolder-CloudKit"), "action", QString("VALIDATE"));
+    folder.insert("zoneID", zoneId("Notes"));
+    QVariantMap fields;
+    fields.insert("CreationDate", typed("TIMESTAMP", now));
+    fields.insert("ModificationDate", typed("TIMESTAMP", now));
+    fields.insert("TitleEncrypted", typed("ENCRYPTED_BYTES", QString::fromLatin1(note.title.toUtf8().toBase64())));
+    fields.insert("SnippetEncrypted", typed("ENCRYPTED_BYTES", QString::fromLatin1(snippet.toUtf8().toBase64())));
+    fields.insert("TextDataEncrypted", typed("ENCRYPTED_BYTES", QString::fromLatin1(document)));
+    fields.insert("Folder", typed("REFERENCE", folder));
+    fields.insert("Folders", typed("REFERENCE_LIST", QVariantList() << folder));
+    QVariantMap record = pair("recordName", note.uuid, "recordType", QString("Note"));
+    record.insert("createShortGUID", true);
+    record.insert("parent", pair("recordName", QString("DefaultFolder-CloudKit")));
+    record.insert("fields", fields);
+    const QVariantMap operation = pair("operationType", QString("create"), "record", record);
+    const Reply r = query(kNotes, "modify", pair("operations", QVariantList() << operation, "zoneID", zoneId("Notes")));
+    const QVariantMap made = r.json.value("records").toList().value(0).toMap();
+    QString code = made.value("serverErrorCode").toString();
+    if (code.isEmpty())
+        code = r.json.value("serverErrorCode").toString();
+    if (r.ok() && code.isEmpty() && made.value("recordName").toString() == note.uuid) {
+        out.remote = note.uuid;
+        out.stamp = QString::number(now);
+        return out;
+    }
+    if (!code.isEmpty()) {
+        out.problem = "Apple answered " + code;
+        out.keepTrying = code != "BAD_REQUEST";
+    } else {
+        fail("Making the note", r);
+        out.problem = m_error;
+        out.unclear = r.ok() || r.status == 0 || r.status >= 500;
+        out.keepTrying = r.status != 400;
+        *stop = true;
+    }
+    return out;
+}
+
+void IcClient::createNotes(IcJob *job, IcResult *result)
+{
+    bool stop = false;
+    for (int i = 0; i < job->fresh.size(); ++i) {
+        NewNoteResult made;
+        if (stop || !timeLeft(*job)) {
+            made.note = job->fresh.at(i);
+            made.unclear = made.note.tried.isValid();
+            made.problem = "left for the next sync";
+        } else {
+            made = createNote(job->fresh.at(i), &stop, result);
+        }
+        if (!made.remote.isEmpty())
+            job->known.insert(made.remote, made.stamp); // no need to read it back now
+        result->created << made;
+    }
+}
+
 bool IcClient::fetchNotes(const IcJob &job, IcResult *result)
 {
     QStringList keys;
@@ -754,12 +846,18 @@ bool IcClient::fetchNotes(const IcJob &job, IcResult *result)
     return true;
 }
 
-IcResult IcClient::fetch(const IcJob &job)
+IcResult IcClient::fetch(const IcJob &given)
 {
     m_clock.restart();
+    IcJob job = given;
     IcResult result;
     const Outcome o = open();
-    if (o == Ok) {
+    if (o == Ok && job.notes) {
+        createNotes(&job, &result);
+        if (!result.signInAgain)
+            result.error.clear(); // told with the note
+    }
+    if (o == Ok && !result.signInAgain) {
         const bool notesFirst = job.notes && job.from == kNotesFirst;
         QString first;
         if (notesFirst) {
@@ -784,7 +882,7 @@ IcResult IcClient::fetch(const IcJob &job)
         }
         if (!first.isEmpty())
             result.error = result.error.isEmpty() ? first : first + "\n" + result.error;
-    } else {
+    } else if (o != Ok) {
         result.signInAgain = o == SignInAgain;
         result.error = o == SignInAgain ? QString("Apple ended the session.") : m_error;
     }

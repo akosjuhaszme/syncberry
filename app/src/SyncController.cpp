@@ -467,14 +467,55 @@ void SyncController::setNotionToken(const QString &token)
     if (t.isEmpty())
         return;
     m_settings.setValue("notionToken", t);
+    m_settings.remove("notionOwner");
     m_settings.sync();
     append("Notion token saved.");
+    emit tokenChanged();
+}
+
+QStringList SyncController::notionPages() const
+{
+    QStringList titles;
+    const QStringList pages = m_settings.value("notionPages").toStringList();
+    for (int i = 0; i < pages.size(); ++i)
+        titles << pages.at(i).section('|', 1);
+    return titles;
+}
+
+QString SyncController::notionParent() const
+{
+    return m_settings.value("notionParent").toString().section('|', 1);
+}
+
+bool SyncController::notionNeedsParent() const
+{
+    return hasNotion() && m_settings.value("notionNeedsParent").toBool();
+}
+
+bool SyncController::notionShared() const
+{
+    return hasNotion() && m_settings.value("notionOwner").toString() == "workspace";
+}
+
+void SyncController::setNotionParent(int index)
+{
+    const QStringList pages = m_settings.value("notionPages").toStringList();
+    if (index < 0 || index >= pages.size())
+        return;
+    m_settings.setValue("notionParent", pages.at(index));
+    m_settings.setValue("notionNeedsParent", false);
+    m_settings.sync();
+    append("Notion: new notes go under the page \"" + notionParent() + "\".");
     emit tokenChanged();
 }
 
 void SyncController::clearNotionToken()
 {
     m_settings.remove("notionToken");
+    m_settings.remove("notionParent"); // another account has other pages
+    m_settings.remove("notionPages");
+    m_settings.remove("notionOwner");
+    m_settings.remove("notionNeedsParent");
     m_pendingNotion = 0;
     m_settings.setValue("pendingNotion", 0);
     m_settings.remove("pendingNotionList");
@@ -1247,8 +1288,12 @@ void SyncController::finish(bool ok)
     NotionJob job;
     job.token = m_settings.value("notionToken").toString().toLatin1();
     job.caFile = caFile();
+    job.askOwner = !m_settings.contains("notionOwner");
     job.budgetMs = m_mode == Background ? kNotionBackgroundBudget : kNotionBudget;
-    m_notion.fillJob(&job);
+    QString inbox;
+    m_notion.fillJob(&job, &inbox);
+    if (!inbox.isEmpty())
+        append(inbox.trimmed());
     job.edits = m_notion.phoneEdits();
     // Many edited notes at once may mean that Remember's data is damaged.
     const int edits = job.edits.size();
@@ -1282,6 +1327,17 @@ void SyncController::onNotionFetched()
     const int failed = m_notion.apply(r, &log);
     if (!log.isEmpty())
         append(log.trimmed());
+    if (r.error.isEmpty()) {
+        m_settings.setValue("notionPages", QStringList(r.parents.mid(0, 100)));
+        m_settings.setValue("notionNeedsParent", r.needsParent);
+        if (!r.owner.isEmpty()) {
+            m_settings.setValue("notionOwner", r.owner);
+            if (r.owner == "workspace")
+                append("This Notion token sees only the pages shared with its connection, not new ones by themselves. "
+                       "A personal access token sees all your pages.");
+        }
+        emit tokenChanged();
+    }
     if (r.error.isEmpty() && r.seen.isEmpty())
         append("No Notion page is shared with the connection yet. In Notion open a page, then "
                "\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2 > Connections > Add connection.");
@@ -1293,7 +1349,7 @@ void SyncController::onNotionFetched()
     if (r.waiting)
         append(QString("%1 more Notion pages come with the next sync.").arg(r.waiting));
     if (r.failed)
-        append(QString("%1 Notion pages could not be read.").arg(r.failed));
+        append(QString("%1 Notion pages could not be read: %2").arg(r.failed).arg(QStringList(r.unread.mid(0, 5)).join(", ")));
     if (!r.error.isEmpty())
         append("Notion: " + r.error);
     m_written += r.seen.size();
@@ -1324,7 +1380,10 @@ void SyncController::syncIcloud(bool ok)
     job.notes = icloudNotes();
     job.budgetMs = m_mode == Background ? kIcloudBackgroundBudget : kIcloudBudget;
     job.from = m_settings.value("icloudNext").toString();
-    m_icloud.fillJob(&job);
+    QString inbox;
+    m_icloud.fillJob(&job, &inbox);
+    if (!inbox.isEmpty())
+        append(inbox.trimmed());
     if (job.known.isEmpty() && m_mode != Background)
         append("The first time can take up to five minutes. Keep SyncBerry open.");
     QFutureWatcher<IcResult> *w = new QFutureWatcher<IcResult>(this);
@@ -1363,7 +1422,7 @@ void SyncController::onIcloudFetched()
         append(QString("%1 more iCloud notes come with the next sync.").arg(r.waiting));
     const int edited = m_icloud.editedHere();
     if (edited)
-        routine(QString("%1 iCloud entries were changed on the phone. The changes stay here, nothing is sent to iCloud.").arg(edited));
+        routine(QString("%1 iCloud entries were changed on the phone. The changes stay here, only new notes are sent to iCloud.").arg(edited));
     if (!r.error.isEmpty())
         append("iCloud: " + r.error);
     if (r.signInAgain) {

@@ -150,6 +150,16 @@ std::string randomBytes(size_t count)
     return s;
 }
 
+std::string deflateBytes(const std::string &in)
+{
+    uLongf size = compressBound(uLong(in.size()));
+    std::string out(size, 0);
+    if (compress(reinterpret_cast<Bytef *>(&out[0]), &size, reinterpret_cast<const Bytef *>(in.data()), uLong(in.size())) != Z_OK)
+        return std::string();
+    out.resize(size);
+    return out;
+}
+
 bool inflateBytes(const std::string &in, size_t maxSize, std::string *out)
 {
     static const int windows[] = { 15 + 32, -15 }; // zlib or gzip, then raw

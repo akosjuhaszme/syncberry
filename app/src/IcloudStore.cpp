@@ -47,6 +47,11 @@ static bool isDone(const NotebookEntry &entry)
     return entry.status() == NotebookEntryStatus::Completed;
 }
 
+IcloudStore::IcloudStore(NotebookService *service)
+    : m_service(service), m_inbox(service, "icloud", "New note \xE2\x86\x92 iCloud")
+{
+}
+
 NotebookEntry IcloudStore::entryOf(const QString &key) const
 {
     const QString id = m_settings.value("icEntry/" + key).toString();
@@ -96,13 +101,7 @@ void IcloudStore::checkPhone(QString *log)
         return;
 
     // Moving an entry to another folder gives it a new id.
-    QSet<QString> linked;
-    static const char *const groups[] = { "entry", "notionEntry", "icEntry" };
-    for (int g = 0; g < 3; ++g) {
-        const QStringList used = keysOf(groups[g]);
-        for (int i = 0; i < used.size(); ++i)
-            linked.insert(m_settings.value(QString("%1/%2").arg(groups[g], used.at(i))).toString().section('|', 0, 0));
-    }
+    const QSet<QString> linked = linkedEntries();
     const QList<Notebook> books = m_service->notebooks();
     for (int k = 0; k < books.size() && !missing.isEmpty(); ++k) {
         NotebookEntryFilter f;
@@ -134,8 +133,12 @@ int IcloudStore::restoreDeleted()
     return hidden.size();
 }
 
-void IcloudStore::fillJob(IcJob *job) const
+void IcloudStore::fillJob(IcJob *job, QString *log)
 {
+    if (job->notes) {
+        m_inbox.makeFolder(log);
+        job->fresh = m_inbox.take(log);
+    }
     const QStringList keys = keysOf("icEntry");
     for (int i = 0; i < keys.size(); ++i) {
         const QVariantMap base = m_settings.value("icBase/" + keys.at(i)).toMap();
@@ -340,9 +343,29 @@ bool IcloudStore::remove(const QString &key, QString *log)
     return true;
 }
 
+void IcloudStore::noteCreated(const NewNoteResult &made, QString *log)
+{
+    const NotebookEntry note = m_inbox.settle(made, QString::fromUtf8(kNoteMark), log);
+    if (!made.remote.isEmpty())
+        *log += QString("New note in iCloud: %1\n").arg(made.note.title);
+    if (!note.isValid())
+        return;
+    const QString key = keyOf(made.remote), text = QString::fromUtf8(kNoteMark) + "\n\n" + made.note.text;
+    QVariantMap from;
+    from.insert("record", made.remote);
+    from.insert("stamp", made.stamp);
+    from.insert("source", hashOf(made.note.title, text) + "||0");
+    save(key, note, from);
+    QVariantMap base = m_settings.value("icBase/" + key).toMap();
+    base.insert("hash", hashOf(made.note.title, text));
+    m_settings.setValue("icBase/" + key, base);
+}
+
 int IcloudStore::apply(const IcResult &result, QString *log)
 {
     int failed = 0;
+    for (int i = 0; i < result.created.size(); ++i)
+        noteCreated(result.created.at(i), log);
     QMap<QString, NotebookId> folders;
     for (int i = 0; i < result.items.size(); ++i) {
         const IcItem &item = result.items.at(i);

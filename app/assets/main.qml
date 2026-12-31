@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import bb.cascades 1.4
+import bb.system 1.2
 
 NavigationPane {
     id: nav
@@ -8,6 +9,22 @@ NavigationPane {
         ComponentDefinition {
             id: aboutPageDefinition
             source: "asset:///AboutPage.qml"
+        },
+        SystemListDialog {
+            id: parentDialog
+            title: qsTr("New notes go under this Notion page")
+            selectionMode: ListSelectionMode.Single
+            // Titles of the pages shared with the connection, as of the last sync.
+            function choose() {
+                clearList();
+                for (var i = 0; i < sync.notionPages.length; i++)
+                    appendItem(sync.notionPages[i], true, sync.notionPages[i] == sync.notionParent);
+                show();
+            }
+            onFinished: {
+                if (value == SystemUiResult.ConfirmButtonSelection && selectedIndices.length > 0)
+                    sync.setNotionParent(selectedIndices[0]);
+            }
         }
     ]
     onPopTransitionEnded: page.destroy()
@@ -60,6 +77,12 @@ NavigationPane {
                 onTriggered: sync.clearToken()
             },
             ActionItem {
+                title: qsTr("Notion page for new notes")
+                ActionBar.placement: ActionBarPlacement.InOverflow
+                enabled: sync.hasNotion && !sync.busy && sync.notionPages.length > 0
+                onTriggered: parentDialog.choose()
+            },
+            ActionItem {
                 title: qsTr("Remove Notion token")
                 ActionBar.placement: ActionBarPlacement.InOverflow
                 enabled: sync.hasNotion && !sync.busy
@@ -83,7 +106,7 @@ NavigationPane {
             Container {
                 topPadding: 20; leftPadding: 20; rightPadding: 20; bottomPadding: 20
                 Label {
-                    text: "TickTick ↔ Remember" + (sync.hasNotion ? " ↔ Notion" : "") + (sync.hasIcloud ? "\niCloud → Remember" : "")
+                    text: "TickTick ↔ Remember" + (sync.hasNotion ? " ↔ Notion" : "") + (sync.hasIcloud ? "\niCloud → Remember (new notes ↔)" : "")
                     multiline: true
                     textStyle.base: SystemDefaults.TextStyles.SubtitleText
                 }
@@ -106,7 +129,7 @@ NavigationPane {
                 Container {
                     visible: !sync.hasNotion
                     Label {
-                        text: qsTr("Notion notes (optional). Create an internal connection at app.notion.com/developers/connections, share your pages with it, and enter its API token. With only \"Read content\" allowed there, notes edited on the phone are not sent to Notion:")
+                        text: qsTr("Notion notes (optional). Create a personal access token at app.notion.com/developers and enter it here: it covers all your pages, new ones too. Allow it to read, update and insert content. An internal connection's token works as well, but then only the pages you share with it arrive:")
                         multiline: true
                     }
                     TextField {
@@ -122,7 +145,7 @@ NavigationPane {
                 Container {
                     visible: !sync.hasIcloud && sync.icloud != "code"
                     Label {
-                        text: qsTr("Apple Reminders and Notes (optional, read-only: nothing changes in iCloud). Uses the same sign-in as icloud.com, not an official Apple interface. The password is not stored, so Apple asks for it again from time to time:")
+                        text: qsTr("Apple Reminders and Notes (optional). Only new notes are sent to iCloud, nothing there is changed. Uses the same sign-in as icloud.com, not an official Apple interface. The password is not stored, so Apple asks for it again from time to time:")
                         multiline: true
                     }
                     TextField {
@@ -177,6 +200,22 @@ NavigationPane {
                 Label {
                     visible: sync.icloudMessage != ""
                     text: "iCloud: " + sync.icloudMessage
+                    multiline: true
+                }
+                Label {
+                    visible: sync.notionShared
+                    text: qsTr("Is a Notion page missing? This token sees only pages shared with its connection (in Notion: ••• > Connections). A personal access token sees all your pages: remove this token in the menu and enter that one.")
+                    multiline: true
+                }
+                Button {
+                    visible: sync.notionNeedsParent && sync.notionPages.length > 0
+                    text: qsTr("Choose the Notion page for new notes")
+                    enabled: !sync.busy
+                    onClicked: parentDialog.choose()
+                }
+                Label {
+                    visible: sync.hasNotion || sync.hasIcloud
+                    text: qsTr("To write a new note, add an entry in Remember to the folder \"New note → Notion\" or \"New note → iCloud\".")
                     multiline: true
                 }
                 Label {

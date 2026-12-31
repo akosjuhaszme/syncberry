@@ -1,6 +1,6 @@
-# SyncBerry (v0.8.2): how the sync behaves
+# SyncBerry (v0.9.0): how the sync behaves
 
-TickTick ↔ BlackBerry 10 Remember, Notion ↔ Remember, and iCloud → Remember. Native Cascades app.
+TickTick ↔ BlackBerry 10 Remember, Notion ↔ Remember, and iCloud → Remember (new notes both ways). Native Cascades app.
 
 - **Sign-in:** personal TickTick API token (web: Settings > Account > API Token), stored on the phone.
 - **Folders:** task lists get their own Remember folders (`TickTick: <list>`). NOTE lists, and single notes in task lists (task `kind` = `NOTE`), go into the built-in "Unfiled Entries - Notes" folder.
@@ -29,7 +29,9 @@ Build: `.github/workflows/remembersync.yml`. bb10-build compiles, and the BlackB
 - **Not sent:** changes to links, mentions, images, tables or subpage lines, pages too long for one note, and an edit that removes most of the text. The log says why, and the edit stays on the phone.
 - **Changed on both sides:** Notion wins and the phone's version is kept as a copy.
 - **Many at once:** more than five edited notes need your approval.
-- **New notes** written on the phone do not go to Notion.
+- **New notes:** an entry added to the folder `New note → Notion` in Remember becomes a page in Notion. Remember lets only its built-in notes folder hold notes, so the entry is a task until it was sent; then a note in the built-in folder takes its place. With a personal access token the page goes to the top of your Private section. With an internal connection it goes under the page chosen in the menu, or else a page called "SyncBerry", or the only top-level page shared with it. Needs the "Insert content" capability. Entries with attachments are not sent.
+- **Which token:** a personal access token sees every page you can see, new ones too. An internal connection sees only the pages shared with it, and their subpages.
+- **Pages that could not be read** are named in the log, with the reason.
 - **Deleted on the phone:** the page stays in Notion and does not come back, unless you choose "Bring back entries deleted here".
 - **Moved to Notion's trash:** the note is deleted from the phone, unless you edited it there or attached something. A page that is no longer shared stays on the phone.
 - **Many pages:** Notion allows about three requests a second, so the first sync can take several rounds. Up to 1,000 pages are listed, newest first.
@@ -37,7 +39,8 @@ Build: `.github/workflows/remembersync.yml`. bb10-build compiles, and the BlackB
 
 ## iCloud (Apple Reminders and Notes)
 
-- **One way:** nothing is ever changed in iCloud. What you edit, tick off or delete on the phone stays on the phone.
+- **New notes:** an entry added to the folder `New note → iCloud` in Remember becomes a note in iCloud's default folder, up to 60 KB of plain text. The phone chooses the note's id before sending it, so a lost answer cannot create it twice.
+- **Otherwise one way:** nothing that exists in iCloud is ever changed. What you edit, tick off or delete on the phone stays on the phone.
 - **Reminders:** each list gets a folder `iCloud: <list>`, with title, notes and due date. Only open reminders arrive; one completed in iCloud is completed in Remember too. A repeating one starts with a line such as `Repeats every week on Mon`; its date moves on when it is completed in iCloud, and it is then open again here. Lists shared by others, alerts, subtask nesting, tags and pictures are left out.
 - **Notes:** plain text in the built-in notes folder, starting with a `— iCloud` line. Checklists and bullets are kept, tables, pictures and tags show as `[attachment]`. Locked notes are never read. Notes can be left out in the app menu.
 - **Changed on both sides:** iCloud wins and the phone's text is kept as a note.

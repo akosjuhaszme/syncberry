@@ -139,6 +139,45 @@ static void testUpgrade()
     CHECK(p.sync(a) == 0 && p.folderOf("Milk") == "iCloud: Work" && p.remember.entries.size() == 1);
 }
 
+static void testNewNote()
+{
+    Phone p;
+    p.sync(reminder("A", "L1", "Milk"));
+    IcJob job;
+    job.notes = true;
+    p.store.fillJob(&job, &p.log);
+    NotebookEntry e;
+    NotebookEntryDescription d;
+    d.setText("line one\nline two");
+    e.setTitle("Plan");
+    e.setDescription(d);
+    p.remember.addNotebookEntry(&e, NotebookId(QSettings().value("inbox/icloud").toString()));
+    p.store.fillJob(&job, &p.log);
+    CHECK(job.fresh.size() == 1 && job.fresh.first().uuid.size() == 36 && !job.fresh.first().tried.isValid());
+    const QString uuid = job.fresh.first().uuid;
+    p.store.fillJob(&job, &p.log); // as after a lost answer: the same name again
+    CHECK(job.fresh.size() == 1 && job.fresh.first().uuid == uuid && job.fresh.first().tried.isValid());
+
+    IcResult r;
+    NewNoteResult made;
+    made.note = job.fresh.first();
+    made.remote = uuid;
+    made.stamp = "5";
+    r.created << made;
+    CHECK(p.store.apply(r, &p.log) == 0 && p.remember.entries.size() == 2 && p.folderOf("Plan").isEmpty());
+    // The same text coming back from Apple changes nothing.
+    IcItem back;
+    back.record = uuid;
+    back.isNote = true;
+    back.title = "Plan";
+    back.text = "line one\nline two";
+    back.stamp = "6";
+    CHECK(p.sync(back) == 0 && p.log.isEmpty() && p.remember.entries.size() == 2);
+    back.text = "changed";
+    back.stamp = "7";
+    CHECK(p.sync(back) == 0 && p.remember.entries.size() == 2);
+}
+
 int main(int argc, char **argv)
 {
     QTemporaryDir home;
@@ -151,5 +190,6 @@ int main(int argc, char **argv)
     testMoveKeepsEdits();
     testNoMove();
     testUpgrade();
+    testNewNote();
     return result("icloudstore");
 }

@@ -10,9 +10,12 @@ struct NotionPage {
     QString id;
     QString title;
     QString edited; // Notion's last_edited_time as sent, only accurate to the minute
+    QString created;
+    bool inDatabase; // a row, not a page of its own
+    bool topLevel;
     bool trashed;
     QString text;   // plain text, filled in by notionFetch()
-    NotionPage() : trashed(false) {}
+    NotionPage() : inDatabase(false), topLevel(false), trashed(false) {}
 };
 
 // A page object of the Notion API (version 2026-03-11). The id is empty if it is none.

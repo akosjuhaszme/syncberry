@@ -28,6 +28,12 @@ class SyncController : public QObject
     Q_OBJECT
     Q_PROPERTY(bool hasToken READ hasToken NOTIFY tokenChanged)
     Q_PROPERTY(bool hasNotion READ hasNotion NOTIFY tokenChanged)
+    // Titles of the pages new notes can go under, and the chosen one (empty if none).
+    Q_PROPERTY(QStringList notionPages READ notionPages NOTIFY tokenChanged)
+    Q_PROPERTY(QString notionParent READ notionParent NOTIFY tokenChanged)
+    Q_PROPERTY(bool notionNeedsParent READ notionNeedsParent NOTIFY tokenChanged) // new notes wait for the choice
+    // The token is an internal connection's, so only pages shared with it arrive.
+    Q_PROPERTY(bool notionShared READ notionShared NOTIFY tokenChanged)
     Q_PROPERTY(bool connected READ connected NOTIFY tokenChanged) // anything to sync with
     Q_PROPERTY(bool hasIcloud READ hasIcloud NOTIFY tokenChanged)
     // "" (not used), "code" (waiting for Apple's code), "ok" or "ended" (sign in again)
@@ -58,6 +64,11 @@ public:
 
     bool hasToken() const;
     bool hasNotion() const;
+    QStringList notionPages() const;
+    QString notionParent() const;
+    bool notionNeedsParent() const;
+    bool notionShared() const;
+    Q_INVOKABLE void setNotionParent(int index);
     bool hasIcloud() const { return icloud() == "ok"; }
     bool connected() const { return hasToken() || hasNotion() || hasIcloud(); }
     QString icloud() const;

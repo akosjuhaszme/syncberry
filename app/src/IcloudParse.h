@@ -27,6 +27,9 @@ struct IcItem {
 // False if it cannot be read.
 bool icDocumentText(const QByteArray &base64, bool marks, QString *text);
 
+// A new note's body as Apple stores it: the title is its first line. Empty if too long.
+QByteArray icNoteDocument(const QString &title, const QString &text);
+
 // The value of a CloudKit field, invalid if missing.
 QVariant icField(const QVariantMap &record, const char *name);
 // The record name in a reference field (or the first one of a list of them).
