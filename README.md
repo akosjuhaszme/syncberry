@@ -67,3 +67,7 @@ SyncBerry is an independent project and is not affiliated with TickTick, Notion,
 ## License
 
 [MIT](LICENSE). How iCloud's web services work was learned from [pyicloud](https://github.com/timlaing/pyicloud) (MIT). Bundled: Mbed TLS (Apache-2.0) and the Mozilla root certificate list (MPL-2.0).
+
+## Feedback
+
+Swipe down from the top > *About* > *Send feedback* opens the phone's mail composer with the app and phone version filled in. The app's log goes in only if you tick it, with names and links hidden, and nothing is sent until you press Send. You can also use the [form on GitHub](https://github.com/akosjuhaszme/syncberry/issues/new/choose).

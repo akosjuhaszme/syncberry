@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "BackgroundTimer.h"
+#include "Feedback.h"
 #include "KeySharing.h"
 #include "SyncController.h"
 
@@ -26,8 +27,10 @@ Q_DECL_EXPORT int main(int argc, char **argv)
     QTimer::singleShot(3000, &background, SLOT(ensure()));
     QObject::connect(&app, SIGNAL(fullscreen()), &background, SLOT(ensure()));
     QObject::connect(&app, SIGNAL(fullscreen()), &sync, SLOT(refresh()));
+    Feedback feedback("akosjuhaszme+bb@gmail.com", "https://github.com/akosjuhaszme/syncberry/issues/new/choose", true);
     QmlDocument *qml = QmlDocument::create("asset:///main.qml").parent(&app);
     qml->setContextProperty("sync", &sync);
+    qml->setContextProperty("_feedback", &feedback);
     qml->setContextProperty("background", &background);
     AbstractPane *root = qml->createRootObject<AbstractPane>();
     Application::instance()->setScene(root);
