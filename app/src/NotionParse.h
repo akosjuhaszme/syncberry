@@ -21,6 +21,8 @@ struct NotionPage {
 NotionPage notionParsePage(const QVariantMap &m);
 // What a page, database, data source or block is in, see NotionPage::parent.
 QString notionParent(const QVariantMap &m);
+// The title of a database or a data source.
+QString notionTitle(const QVariantMap &m);
 
 // Plain text together with the place in the markdown each character comes from.
 struct NotionText {

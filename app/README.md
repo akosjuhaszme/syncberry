@@ -1,4 +1,4 @@
-# SyncBerry (v0.16.1): how the sync behaves
+# SyncBerry (v0.17.0): how the sync behaves
 
 TickTick ↔ BlackBerry 10 Remember, Notion ↔ Remember, and iCloud → Remember (new notes both ways). Native Cascades app.
 
@@ -30,7 +30,7 @@ Build: `.github/workflows/remembersync.yml`. bb10-build compiles, and the BlackB
 - **Not sent:** changes to links, mentions, images, tables or subpage lines, pages too long for one note, and an edit that removes most of the text. The log says why, and the edit stays on the phone.
 - **Changed on both sides:** Notion wins and the phone's version is kept as a copy.
 - **Many at once:** more than five edited notes need your approval.
-- **New notes:** a note added to the folder `Notion` becomes a page in Notion with the next sync and stays where it is. In the built-in "Unfiled Entries - Notes" folder, a note with `#notion` in its text is sent too; that is also the way if the phone makes no folder for notes (the log says so; notes then start with a line that names their service). Remember's own tags cannot be read or set by apps. With a personal access token the page goes to the top of your Private section. With an internal connection it goes under the page chosen in the menu, or else a page called "SyncBerry", or the only top-level page shared with it. Needs the "Insert content" capability. Entries with attachments are not sent.
+- **New notes:** a note added to the folder `Notion` becomes a page in Notion with the next sync and stays where it is. In the built-in "Unfiled Entries - Notes" folder, a note with `#notion` in its text is sent too; that is also the way if the phone makes no folder for notes (the log says so; notes then start with a line that names their service). Remember's own tags cannot be read or set by apps. Settings > *Where new Notion notes go* offers your databases, pages and the top of the Private section, and shows the current place. Until you choose, a page called "SyncBerry" is used if there is one, or else the database or page called "Notes" at the top level. "Notes" is only used by itself if you are the only person in the workspace and there is just one, because Notion does not tell apps whether it is private; otherwise the app asks. Without any of these, new notes go to the top of the Private section, or with an internal connection under the only top-level page shared with it. In a database only the title and the text are filled in. Needs the "Insert content" capability. Entries with attachments are not sent.
 - **Which token:** a personal access token sees every page you can see, new ones too. An internal connection sees only the pages shared with it, and their subpages.
 - **Pages that could not be read** are named in the log, with the reason.
 - **Deleted on the phone:** the page stays in Notion and does not come back, unless you choose "Bring back entries deleted here".

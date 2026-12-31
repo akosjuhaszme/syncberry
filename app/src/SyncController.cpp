@@ -679,13 +679,28 @@ QStringList SyncController::notionPages() const
     QStringList titles;
     const QStringList pages = m_settings.value("notionPages").toStringList();
     for (int i = 0; i < pages.size(); ++i)
-        titles << pages.at(i).section('|', 1);
+        titles << pages.at(i).section('|', 1) + (pages.at(i).startsWith("s:") ? " (database)" : "");
     return titles;
 }
 
-QString SyncController::notionParent() const
+QString SyncController::notionPlace() const
 {
-    return m_settings.value("notionParent").toString().section('|', 1);
+    return m_settings.value("notionPlace", m_settings.value("notionParent")).toString().section('|', 1);
+}
+
+int SyncController::notionPlaceIndex() const
+{
+    const QString place = m_settings.value("notionPlace").toString().section('|', 0, 0);
+    const QStringList pages = m_settings.value("notionPages").toStringList();
+    for (int i = 0; i < pages.size() && !place.isEmpty(); ++i)
+        if (pages.at(i).section('|', 0, 0) == place)
+            return i;
+    return -1;
+}
+
+bool SyncController::notionAskPlace() const
+{
+    return hasNotion() && m_settings.value("notionAskPlace").toBool();
 }
 
 bool SyncController::notionNeedsParent() const
@@ -709,9 +724,19 @@ void SyncController::setNotionParent(int index)
     if (index < 0 || index >= pages.size())
         return;
     m_settings.setValue("notionParent", pages.at(index));
+    m_settings.setValue("notionPlace", pages.at(index));
     m_settings.setValue("notionNeedsParent", false);
+    m_settings.setValue("notionAskPlace", false);
+    m_settings.beginGroup("notionNew"); // what the old place refused may be fine there
+    const QStringList notes = m_settings.childKeys();
+    for (int i = 0; i < notes.size(); ++i) {
+        QVariantMap state = m_settings.value(notes.at(i)).toMap();
+        if (state.remove("refused"))
+            m_settings.setValue(notes.at(i), state);
+    }
+    m_settings.endGroup();
     m_settings.sync();
-    append("Notion: new notes go under the page \"" + notionParent() + "\".");
+    append("Notion: new notes go to \"" + notionPlace() + "\".");
     emit tokenChanged();
 }
 
@@ -720,6 +745,8 @@ void SyncController::clearNotionToken()
     m_settings.remove("notionToken");
     m_settings.remove("notionParent"); // another account has other pages
     m_settings.remove("notionPages");
+    m_settings.remove("notionPlace");
+    m_settings.remove("notionAskPlace");
     m_settings.remove("notionOwner");
     m_settings.remove("notionNeedsParent");
     m_pendingNotion = 0;
@@ -1515,7 +1542,7 @@ void SyncController::finish(bool ok)
     job.token = m_settings.value("notionToken").toString().toLatin1();
     job.caFile = caFile();
     job.askOwner = !m_settings.contains("notionOwner");
-    job.refresh = m_mode != Background;
+    job.refresh = job.findPlace = m_mode != Background;
     job.budgetMs = m_mode == Background ? kNotionBackgroundBudget : kNotionBudget;
     QString inbox;
     m_notion.fillJob(&job, &inbox);
@@ -1555,7 +1582,24 @@ void SyncController::onNotionFetched()
     if (!log.isEmpty())
         append(log.trimmed());
     if (r.error.isEmpty()) {
-        m_settings.setValue("notionPages", QStringList(r.parents.mid(0, 100)));
+        if (!r.places.isEmpty()) {
+            const QString before = notionPlace();
+            QStringList places = r.places.mid(0, 100);
+            QString place;
+            for (int i = 0; i < r.places.size(); ++i)
+                if (r.places.at(i).section('|', 0, 0) == r.place)
+                    place = r.places.at(i);
+            if ((r.owner.isEmpty() ? m_settings.value("notionOwner").toString() : r.owner) == "workspace") {
+                places.removeFirst(); // an internal connection has no private section
+                if (r.place == "top")
+                    place.clear();
+            }
+            m_settings.setValue("notionPages", places);
+            m_settings.setValue("notionPlace", place);
+            m_settings.setValue("notionAskPlace", r.askPlace);
+            if (!notionPlace().isEmpty() && notionPlace() != before)
+                append("Notion: new notes go to \"" + notionPlace() + "\". You can change it in Settings.");
+        }
         m_settings.setValue("notionNeedsParent", r.needsParent);
         if (!r.roots.isEmpty() && !r.undecided)
             updateLists("notion", r.roots);
