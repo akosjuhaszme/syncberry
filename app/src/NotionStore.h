@@ -11,7 +11,7 @@
 #include <bb/pim/notebook/NotebookEntry>
 #include <bb/pim/notebook/NotebookService>
 
-// Shows Notion pages as notes in Remember's built-in notes folder and finds the
+// Shows Notion pages in a folder of Remember and finds the
 // ones edited on the phone.
 class NotionStore
 {
@@ -33,6 +33,7 @@ public:
 
 private:
     bool isOurs(const bb::pim::notebook::NotebookEntry &entry, const QVariantMap &base) const;
+    void bringNotes(QString *log);
     void leaveOut(const QString &pageId, int *count, QString *log);
     void noteCreated(const NewNoteResult &made, QString *log);
     void noteSent(const NotionSent &sent, QString *log);

@@ -11,13 +11,9 @@
 using namespace bb::system;
 
 KeySharing::KeySharing(SyncController *sync, QObject *parent)
-    : QObject(parent), m_sync(sync), m_invoke(new InvokeManager(this)),
-      m_dialog(new SystemDialog(tr("Allow"), tr("Don't allow"), this))
+    : QObject(parent), m_sync(sync), m_invoke(new InvokeManager(this)), m_dialog(0)
 {
     connect(m_invoke, SIGNAL(invoked(const bb::system::InvokeRequest &)), this, SLOT(onInvoked(const bb::system::InvokeRequest &)));
-    connect(m_dialog, SIGNAL(finished(bb::system::SystemUiResult::Type)), this, SLOT(onAnswered(bb::system::SystemUiResult::Type)));
-    m_dialog->setTitle(tr("Give the Notion key to DayBerry?"));
-    m_dialog->setBody(tr("DayBerry, the journal app, can then use Notion with the same key. Allow this only if you just asked for it in DayBerry."));
 }
 
 void KeySharing::onInvoked(const InvokeRequest &request)
@@ -29,6 +25,12 @@ void KeySharing::onInvoked(const InvokeRequest &request)
         emit message("DayBerry asked for the Notion key, but there is none here");
         reply("none");
         return;
+    }
+    if (!m_dialog) { // only now: made at the start, it may keep the app menu from opening
+        m_dialog = new SystemDialog(tr("Allow"), tr("Don't allow"), this);
+        connect(m_dialog, SIGNAL(finished(bb::system::SystemUiResult::Type)), this, SLOT(onAnswered(bb::system::SystemUiResult::Type)));
+        m_dialog->setTitle(tr("Give the Notion key to DayBerry?"));
+        m_dialog->setBody(tr("DayBerry, the journal app, can then use Notion with the same key. Allow this only if you just asked for it in DayBerry."));
     }
     m_dialog->show();
 }

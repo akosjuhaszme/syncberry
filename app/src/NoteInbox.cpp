@@ -62,11 +62,18 @@ QString NoteInbox::stateKey(const QString &entry) const
 
 void NoteInbox::makeFolder(QString *log)
 {
-    const QString key = "inbox/" + m_kind;
-    const QString stored = m_settings.value(key).toString();
-    if (!stored.isEmpty() && m_service->notebook(NotebookId(stored)).isValid())
-        return;
-    const QString name = QString::fromUtf8(m_name);
+    const QString key = "inbox/" + m_kind, name = QString::fromUtf8(m_name), stored = m_settings.value(key).toString();
+    if (!stored.isEmpty()) {
+        Notebook nb = m_service->notebook(NotebookId(stored));
+        if (nb.isValid()) {
+            if (nb.name() != name && !m_settings.contains("inboxNamed/" + m_kind)) { // its name up to 0.11.0
+                nb.setName(name);
+                m_service->updateNotebook(nb);
+            }
+            m_settings.setValue("inboxNamed/" + m_kind, true); // from now on the user may name it
+            return;
+        }
+    }
     Notebook nb;
     nb.setName(name);
     const NotebookServiceResult::Type r = m_service->addNotebook(&nb, m_service->defaultNotebook().id().accountKey());
@@ -75,7 +82,39 @@ void NoteInbox::makeFolder(QString *log)
         return;
     }
     m_settings.setValue(key, nb.id().toString());
+    m_settings.setValue("inboxNamed/" + m_kind, true);
     *log += "New folder: " + name + "\n";
+}
+
+NotebookId NoteInbox::folder() const
+{
+    const NotebookId id(m_settings.value("inbox/" + m_kind).toString());
+    return !id.toString().isEmpty() && m_service->notebook(id).isValid() ? id : m_service->defaultNotesNotebook().id();
+}
+
+bool NoteInbox::mustBring() const
+{
+    return !m_settings.contains("inboxBrought/" + m_kind)
+        && folder().toString() != m_service->defaultNotesNotebook().id().toString();
+}
+
+void NoteInbox::brought()
+{
+    m_settings.setValue("inboxBrought/" + m_kind, true);
+}
+
+NotebookEntry NoteInbox::bring(const NotebookEntry &note)
+{
+    NotebookEntry copy;
+    NotebookEntryDescription d;
+    d.setText(rememberPlainText(note));
+    copy.setTitle(note.title());
+    copy.setDescription(d);
+    copy.setStatus(NotebookEntryStatus::NotCompleted);
+    if (m_service->addNotebookEntry(&copy, folder()) != NotebookServiceResult::Success)
+        return NotebookEntry();
+    const NotebookEntry written = m_service->notebookEntry(copy.id());
+    return written.isValid() ? written : copy;
 }
 
 bool NoteInbox::remove(const NotebookEntry &entry)
@@ -169,20 +208,22 @@ NotebookEntry NoteInbox::settle(const NewNoteResult &result, const QString &mark
 
     const NotebookEntry e = m_service->notebookEntry(NotebookEntryId(result.note.entry));
     const bool same = e.isValid() && ttFormatDate(e.creationDateTime()) == state.value("created").toString();
-    const NewNote now = same ? read(e) : result.note; // it may have been edited meanwhile
-    NotebookEntry note;
+    if (!same) { // deleted meanwhile
+        m_settings.remove(key);
+        return NotebookEntry();
+    }
+    const NewNote now = read(e); // it may have been edited meanwhile
+    NotebookEntry note = e;
     NotebookEntryDescription d;
     d.setText(mark + "\n\n" + now.text);
     note.setTitle(now.title.isEmpty() ? result.note.title : now.title);
     note.setDescription(d);
-    note.setStatus(NotebookEntryStatus::NotActionable);
-    const NotebookServiceResult::Type r = m_service->addNotebookEntry(&note, m_service->defaultNotesNotebook().id());
+    const NotebookServiceResult::Type r = m_service->updateNotebookEntry(note, e.parentNotebookId());
     if (r != NotebookServiceResult::Success) {
         *log += QString("Error (%1) at: %2\n").arg(int(r)).arg(result.note.title);
         return NotebookEntry();
     }
+    m_settings.remove(key);
     const NotebookEntry written = m_service->notebookEntry(note.id());
-    if (same && e.attachments().isEmpty())
-        remove(e);
     return written.isValid() ? written : note;
 }

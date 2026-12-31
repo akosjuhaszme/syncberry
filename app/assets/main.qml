@@ -102,6 +102,13 @@ NavigationPane {
                 onTriggered: { if (sync.icloud == "code") codeBox.submit(); else sync.syncNow(); }
             },
             ActionItem {
+                // Also in the app menu, but not everybody finds that one.
+                title: qsTr("Settings")
+                imageSource: "asset:///images/ic_settings.png"
+                ActionBar.placement: ActionBarPlacement.OnBar
+                onTriggered: nav.openSettings()
+            },
+            ActionItem {
                 title: qsTr("Bring back entries deleted here")
                 imageSource: "asset:///images/ic_restore.png"
                 ActionBar.placement: ActionBarPlacement.InOverflow
@@ -134,7 +141,7 @@ NavigationPane {
                 Container {
                     visible: !sync.connected && sync.icloud != "code"
                     Label {
-                        text: qsTr("Nothing is connected yet. Connect TickTick, Notion or iCloud in Settings. Later you find Settings by swiping down from the top of the screen.")
+                        text: qsTr("Nothing is connected yet. Connect TickTick, Notion or iCloud in Settings.")
                         multiline: true
                     }
                     Button {
@@ -193,8 +200,10 @@ NavigationPane {
                     onClicked: parentDialog.choose()
                 }
                 Label {
-                    visible: sync.hasNotion || sync.hasIcloud
-                    text: qsTr("To write a new note, add an entry in Remember to the folder \"New note → Notion\" or \"New note → iCloud\".")
+                    visible: sync.hasNotion || (sync.hasIcloud && sync.icloudNotes)
+                    text: (sync.hasNotion ? qsTr("Your Notion notes are in the Remember folder \"Notion\". What you add there goes to Notion with the next sync.") : "")
+                        + (sync.hasNotion && sync.hasIcloud && sync.icloudNotes ? "\n" : "")
+                        + (sync.hasIcloud && sync.icloudNotes ? qsTr("Your Apple notes are in the folder \"iCloud Notes\". What you add there goes to iCloud with the next sync.") : "")
                     multiline: true
                 }
                 Label {

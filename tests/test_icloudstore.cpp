@@ -164,7 +164,7 @@ static void testNewNote()
     made.remote = uuid;
     made.stamp = "5";
     r.created << made;
-    CHECK(p.store.apply(r, &p.log) == 0 && p.remember.entries.size() == 2 && p.folderOf("Plan").isEmpty());
+    CHECK(p.store.apply(r, &p.log) == 0 && p.remember.entries.size() == 2 && p.folderOf("Plan") == "iCloud Notes");
     // The same text coming back from Apple changes nothing.
     IcItem back;
     back.record = uuid;
