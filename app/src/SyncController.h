@@ -72,6 +72,7 @@ public:
     QString notionParent() const;
     bool notionNeedsParent() const;
     bool notionShared() const;
+    QByteArray notionToken() const;
     bool mustChoose() const;
     QString listsMessage() const { return m_listsMessage; }
     // What there is to choose from: [{kind, name, automatic, items: [{id, name, on}]}].

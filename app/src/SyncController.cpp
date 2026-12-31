@@ -682,6 +682,11 @@ bool SyncController::notionNeedsParent() const
     return hasNotion() && m_settings.value("notionNeedsParent").toBool();
 }
 
+QByteArray SyncController::notionToken() const
+{
+    return m_settings.value("notionToken").toString().toLatin1();
+}
+
 bool SyncController::notionShared() const
 {
     return hasNotion() && m_settings.value("notionOwner").toString() == "workspace";

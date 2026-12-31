@@ -25,6 +25,7 @@ Build: `.github/workflows/remembersync.yml`. bb10-build compiles, and the BlackB
 
 - **From Notion:** pages shared with your Notion connection become notes in "Unfiled Entries - Notes", starting with a `— Notion` line, so that you can tell them apart in Remember's lists. (Up to 0.7.0 it was the last line; the app moves it.) They are never sent to TickTick.
 - **Content:** plain text. Checkboxes, lists, tables, code and links stay readable; images and files appear only as `[image]` or `[file]`. Subpages are notes of their own. Database entries arrive without their properties. A note holds up to 20,000 characters.
+- **DayBerry:** the journal app can ask for the Notion key, so that it has to be entered only once. SyncBerry gives it only after you tap Allow, each time, and only to DayBerry. The journal is a database in Notion; uncheck "DayBerry Journal" under *Choose what to sync* if its entries should not come to Remember too.
 - **Edited on the phone:** the title and text go to Notion if the connection has the "Update content" capability. Only the changed characters or lines are replaced, so formatting elsewhere stays. `☐`, `☑` and `- ` at the start of a line become checkboxes and bullets.
 - **Not sent:** changes to links, mentions, images, tables or subpage lines, pages too long for one note, and an edit that removes most of the text. The log says why, and the edit stays on the phone.
 - **Changed on both sides:** Notion wins and the phone's version is kept as a copy.

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "BackgroundTimer.h"
+#include "KeySharing.h"
 #include "SyncController.h"
 
 #include <QTextCodec>
@@ -22,6 +23,8 @@ Q_DECL_EXPORT int main(int argc, char **argv)
     SyncController sync(SyncController::Foreground);
     BackgroundTimer background;
     QObject::connect(&background, SIGNAL(message(QString)), &sync, SLOT(note(QString)));
+    KeySharing keySharing(&sync);
+    QObject::connect(&keySharing, SIGNAL(message(QString)), &sync, SLOT(note(QString)));
     QTimer::singleShot(3000, &background, SLOT(ensure()));
     QObject::connect(&app, SIGNAL(fullscreen()), &background, SLOT(ensure()));
     QObject::connect(&app, SIGNAL(fullscreen()), &sync, SLOT(refresh()));

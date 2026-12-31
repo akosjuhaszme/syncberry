@@ -75,6 +75,7 @@ jobs:
           print('\n'.join(lines))
           print('\n'.join(sorted(bar.namelist())))
           assert any(l.startswith('Entry-Point:') and 'syncberry-headless' in l for l in lines), 'no entry point for the background program'
+          assert 'com.github.akosjuhaszme.syncberry.key' in manifest, 'no target for the Notion key'
           EOF
       - uses: actions/upload-artifact@v4
         with:
