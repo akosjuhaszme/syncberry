@@ -65,6 +65,14 @@ NavigationPane {
         page.saved.connect(nav.choiceSaved);
         nav.push(page);
     }
+    function mainAction() {
+        if (sync.icloud == "code")
+            codeBox.submit();
+        else if (sync.mustChoose)
+            openChoice();
+        else
+            sync.syncNow();
+    }
     function choiceSaved() {
         backToStart(); // the first page shows how the sync goes
         sync.syncNow();
@@ -88,18 +96,19 @@ NavigationPane {
         titleBar: TitleBar { title: "SyncBerry" }
         // The letters of the phone's own apps. They do not fire while a text field has focus.
         shortcuts: [
-            Shortcut { key: "r"; onTriggered: if (sync.connected && !sync.busy) sync.syncNow() },
+            Shortcut { key: "r"; onTriggered: if ((sync.connected || sync.icloud == "code") && !sync.busy) nav.mainAction() },
             Shortcut { key: "t"; onTriggered: scroller.scrollToPoint(0, 0, ScrollAnimation.Smooth) },
             Shortcut { key: "b"; onTriggered: scroller.scrollToPoint(0, 100000, ScrollAnimation.Smooth) }
         ]
         actions: [
             ActionItem {
                 // While Apple waits for the code, the one button on the bar sends it.
-                title: sync.icloud == "code" ? qsTr("Finish sign-in") : qsTr("Sync")
+                // A service without a choice would be left out silently, so that comes first too.
+                title: sync.icloud == "code" ? qsTr("Finish sign-in") : sync.mustChoose ? qsTr("Choose what to sync") : qsTr("Sync")
                 imageSource: "asset:///images/ic_sync.png"
                 ActionBar.placement: ActionBarPlacement.Signature
                 enabled: (sync.connected || sync.icloud == "code") && !sync.busy
-                onTriggered: { if (sync.icloud == "code") codeBox.submit(); else sync.syncNow(); }
+                onTriggered: nav.mainAction()
             },
             ActionItem {
                 // Also in the app menu, but not everybody finds that one.
@@ -130,6 +139,22 @@ NavigationPane {
                     text: "TickTick ↔ Remember" + (sync.hasNotion ? " ↔ Notion" : "") + (sync.hasIcloud ? "\niCloud → Remember (new notes ↔)" : "")
                     multiline: true
                     textStyle.base: SystemDefaults.TextStyles.SubtitleText
+                }
+                Container {
+                    visible: sync.mustChoose
+                    horizontalAlignment: HorizontalAlignment.Fill
+                    topPadding: 20; leftPadding: 20; rightPadding: 20; bottomPadding: 20
+                    background: Color.create("#cc3300")
+                    Label {
+                        text: qsTr("%1: connected, but nothing is synced yet. First choose what should come to the phone.").arg(sync.waitingFor)
+                        multiline: true
+                        textStyle.color: Color.White
+                    }
+                    Button {
+                        text: qsTr("Choose what to sync")
+                        enabled: !sync.busy
+                        onClicked: nav.openChoice()
+                    }
                 }
                 Container {
                     visible: !sync.connected && sync.icloud != "code"
@@ -181,23 +206,17 @@ NavigationPane {
                     multiline: true
                 }
                 Button {
-                    visible: sync.mustChoose
-                    text: qsTr("Choose what to sync")
-                    enabled: !sync.busy
-                    onClicked: nav.openChoice()
-                }
-                Button {
                     visible: sync.notionNeedsParent && sync.notionPages.length > 0
                     text: qsTr("Choose the Notion page for new notes")
                     enabled: !sync.busy
                     onClicked: parentDialog.choose()
                 }
                 Label {
-                    visible: sync.hasNotion || (sync.hasIcloud && sync.icloudNotes)
-                    text: (!sync.hasNotion ? ""
+                    visible: (sync.hasNotion && !sync.notionWaits) || (sync.hasIcloud && sync.icloudNotes)
+                    text: (!sync.hasNotion || sync.notionWaits ? ""
                            : sync.notionFolder != "" ? qsTr("Your Notion notes are in Remember under Notes, in the folder \"%1\". What you add there goes to Notion with the next sync.").arg(sync.notionFolder)
                            : qsTr("Your Notion notes come to Remember under Notes. To send a new one there, write #notion in it."))
-                        + (sync.hasNotion && sync.hasIcloud && sync.icloudNotes ? "\n" : "")
+                        + (sync.hasNotion && !sync.notionWaits && sync.hasIcloud && sync.icloudNotes ? "\n" : "")
                         + (!(sync.hasIcloud && sync.icloudNotes) ? ""
                            : sync.icloudFolder != "" ? qsTr("Your Apple notes are under Notes in the folder \"%1\". What you add there goes to iCloud with the next sync.").arg(sync.icloudFolder)
                            : qsTr("Your Apple notes come to Remember under Notes. To send a new one to iCloud, write #icloud in it."))

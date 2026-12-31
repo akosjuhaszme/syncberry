@@ -363,10 +363,21 @@ void SyncController::startAgain()
         emit backgroundDone();
 }
 
-bool SyncController::mustChoose() const
+bool SyncController::notionWaits() const
 {
-    return (hasToken() && choicePending("ticktick")) || (hasNotion() && choicePending("notion"))
-        || (hasIcloud() && choicePending("icloud"));
+    return hasNotion() && choicePending("notion");
+}
+
+QString SyncController::waitingFor() const
+{
+    QStringList names;
+    if (hasToken() && choicePending("ticktick"))
+        names << "TickTick";
+    if (notionWaits())
+        names << "Notion";
+    if (hasIcloud() && choicePending("icloud"))
+        names << "iCloud";
+    return names.join(", ");
 }
 
 static QStringList asLists(const QMap<QString, QString> &names)
@@ -1079,7 +1090,7 @@ void SyncController::syncNow()
         return;
     }
     if (mustChoose() && m_mode != Background)
-        append("What is newly connected waits until you choose what to sync from it.");
+        append(waitingFor() + " is not synced yet: tap Choose what to sync first.");
     if (!m_store.isReachable()) {
         append(QString::fromUtf8("Remember is not available now, so there was no sync."));
         return;

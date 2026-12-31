@@ -1,4 +1,4 @@
-# SyncBerry (v0.15.0): how the sync behaves
+# SyncBerry (v0.16.0): how the sync behaves
 
 TickTick ↔ BlackBerry 10 Remember, Notion ↔ Remember, and iCloud → Remember (new notes both ways). Native Cascades app.
 
@@ -42,6 +42,7 @@ Build: `.github/workflows/remembersync.yml`. bb10-build compiles, and the BlackB
 
 Right after a service is connected, and later under ⋮ > *Choose what to sync*, the app lists the TickTick lists, the top pages and databases in Notion, the Apple Reminders lists and the Apple Notes folders.
 
+- **Until you choose,** a newly connected service is not synced, also after disconnecting and connecting it again if you had not chosen before. The first page says so in red, and its main button opens the choice.
 - **Check mark:** comes to the phone, with everything in it (subpages, database entries, subfolders).
 - **"Sync new ones too":** on, a list or page made later comes by itself; off, only what has a check mark comes, and the log names new ones that stay out. A folder made inside another one follows that one.
 - **Taking a check mark away** deletes the entries from the phone, never from the service. An entry that was changed on the phone or has an attachment stays.

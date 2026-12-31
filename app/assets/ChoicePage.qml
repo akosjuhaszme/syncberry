@@ -46,7 +46,8 @@ Page {
             source: "asset:///ChoiceSection.qml"
         }
     ]
-    onCreationCompleted: {
+    onCreationCompleted: load()
+    function load() {
         loading = true;
         sync.loadLists();
         if (!sync.busy) // could not start
@@ -76,6 +77,16 @@ Page {
                 Label {
                     visible: sync.listsMessage != ""
                     text: sync.listsMessage
+                    multiline: true
+                }
+                Button {
+                    visible: sync.listsMessage != ""
+                    text: qsTr("Try again")
+                    enabled: !sync.busy && !choicePage.loading
+                    onClicked: choicePage.load()
+                }
+                Label {
+                    text: qsTr("Then tap Save and sync at the bottom.")
                     multiline: true
                 }
             }
