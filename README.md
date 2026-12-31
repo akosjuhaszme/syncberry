@@ -20,9 +20,11 @@ Confirmed on the phone:
 - Tasks and notes arrive from TickTick in Remember. Each task list gets its own folder, named `TickTick: <list>`; notes go into the built-in Notes folder.
 - TickTick tags arrive as a `#tag` line at the end of the entry's text.
 - Syncing in the background every 30 minutes while the app is closed. Open the app once after installing it.
-- Completing a task, editing its title or text, and deleting it on the phone reach TickTick. Deleted tasks land in TickTick's Trash. Sending changes back is off until you turn it on in the app.
+- Completing a task, editing its title or text, and deleting it on the phone reach TickTick. Deleted tasks land in TickTick's Trash. Sending changes back is off until you turn it on in Settings.
 - Tasks deleted in TickTick disappear from the phone. Many deletions at once need your approval first.
 - Notion pages arrive as notes in Remember.
+
+**Where things are:** the first page shows how the last sync went and what waits for your approval. Accounts, *Choose what to sync*, the Notion page for new notes and the background sync are in Settings (swipe down from the top of the screen).
 
 Built, but not separately confirmed on the phone yet:
 
