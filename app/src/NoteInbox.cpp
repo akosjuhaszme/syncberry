@@ -9,6 +9,7 @@
 #include <QUuid>
 #include <QVariantMap>
 #include <bb/pim/notebook/Notebook>
+#include <bb/pim/notebook/NotebookDomain>
 #include <bb/pim/notebook/NotebookEntryDescription>
 #include <bb/pim/notebook/NotebookEntryFilter>
 
@@ -109,40 +110,100 @@ QString NoteInbox::stateKey(const QString &entry) const
     return m_kind + "New/" + QString(entry).replace('/', '_');
 }
 
-bool NoteInbox::inOldFolder(const NotebookEntry &note) const
+void NoteInbox::makeFolder(QString *log)
 {
-    const QString folder = m_settings.value("inbox/" + m_kind).toString();
-    return !folder.isEmpty() && note.parentNotebookId().toString() == folder;
+    const QString key = "inbox/" + m_kind, oldKey = "inboxOld/" + m_kind, refused = "inboxNone/" + m_kind;
+    const QString name = QString::fromUtf8(m_name);
+    Notebook now = m_service->notebook(NotebookId(m_settings.value(key).toString()));
+    if (now.isValid() && now.domain() == NotebookDomain::Notes)
+        return;
+    if (now.isValid()) { // Remember wants names to differ
+        m_settings.setValue(oldKey, now.id().toString());
+        now.setName(name + " (old)");
+        m_service->updateNotebook(now);
+    }
+    m_settings.remove(key);
+    if (m_settings.value(refused).toString() == SYNCBERRY_VERSION)
+        return;
+    Notebook nb(NotebookDomain::Notes);
+    nb.setName(name);
+    const NotebookServiceResult::Type r = m_service->addNotebook(&nb, m_service->defaultNotesNotebook().id().accountKey());
+    if (r == NotebookServiceResult::Success && m_service->notebook(nb.id()).domain() == NotebookDomain::Notes) {
+        m_settings.setValue(key, nb.id().toString());
+        *log += "New folder for notes: " + name + "\n";
+    } else {
+        if (r == NotebookServiceResult::Success) {
+            m_service->deleteNotebook(nb.id());
+            m_settings.setValue(refused, SYNCBERRY_VERSION); // it will not change its mind
+        }
+        const QString told = "inboxTold/" + m_kind;
+        if (m_settings.value(told).toString() == SYNCBERRY_VERSION)
+            return;
+        m_settings.setValue(told, SYNCBERRY_VERSION);
+        *log += QString("Remember made no folder for notes called %1 (error %2). The notes are in its general notes folder; "
+                        "to send a new one, write #%3 in it.\n").arg(name).arg(int(r)).arg(m_kind);
+    }
+    m_settings.sync();
 }
 
-NotebookEntry NoteInbox::goHome(const NotebookEntry &note, bool withTag)
+bool NoteInbox::ownFolder() const
+{
+    const QString id = m_settings.value("inbox/" + m_kind).toString();
+    return !id.isEmpty() && m_service->notebook(NotebookId(id)).isValid();
+}
+
+NotebookId NoteInbox::folder() const
+{
+    return ownFolder() ? NotebookId(m_settings.value("inbox/" + m_kind).toString()) : m_service->defaultNotesNotebook().id();
+}
+
+bool NoteInbox::mustMove(const NotebookEntry &note) const
+{
+    const QString old = m_settings.value("inboxOld/" + m_kind).toString(), here = note.parentNotebookId().toString();
+    return (!old.isEmpty() && here == old)
+        || (!m_settings.contains("inboxBrought/" + m_kind) && ownFolder() && here == m_service->defaultNotesNotebook().id().toString());
+}
+
+void NoteInbox::brought()
+{
+    if (ownFolder())
+        m_settings.setValue("inboxBrought/" + m_kind, true);
+    else // they are in the built-in folder until there is one
+        m_settings.remove("inboxBrought/" + m_kind);
+}
+
+NotebookEntry NoteInbox::copyTo(const NotebookEntry &note, const QString &text, const NotebookId &folder)
 {
     NotebookEntry copy;
     NotebookEntryDescription d;
-    const QString text = rememberPlainText(note);
-    d.setText(!withTag ? text : text.trimmed().isEmpty() ? "#" + m_kind : text + "\n\n#" + m_kind);
+    d.setText(text);
     copy.setTitle(note.title());
     copy.setDescription(d);
     copy.setStatus(NotebookEntryStatus::NotActionable);
-    if (m_service->addNotebookEntry(&copy, m_service->defaultNotesNotebook().id()) != NotebookServiceResult::Success)
+    if (m_service->addNotebookEntry(&copy, folder) != NotebookServiceResult::Success)
         return NotebookEntry();
     const NotebookEntry written = m_service->notebookEntry(copy.id());
     return written.isValid() ? written : copy;
 }
 
-void NoteInbox::leaveFolder(QString *log)
+NotebookEntry NoteInbox::bring(const NotebookEntry &note)
 {
-    const QString key = "inbox/" + m_kind;
-    const NotebookId folder(m_settings.value(key).toString());
-    if (folder.toString().isEmpty())
+    return copyTo(note, rememberPlainText(note), folder());
+}
+
+void NoteInbox::emptyOld(QString *log)
+{
+    const QString key = "inboxOld/" + m_kind;
+    const NotebookId old(m_settings.value(key).toString());
+    if (old.toString().isEmpty())
         return;
-    if (!m_service->notebook(folder).isValid()) { // deleted by the user
+    if (!m_service->notebook(old).isValid()) { // deleted by the user
         m_settings.remove(key);
         return;
     }
     const QSet<QString> linked = linkedEntries();
     NotebookEntryFilter f;
-    f.setParentNotebookId(folder);
+    f.setParentNotebookId(old);
     const QList<NotebookEntry> entries = m_service->notebookEntries(f);
     int files = 0;
     for (int i = 0; i < entries.size(); ++i) {
@@ -156,11 +217,14 @@ void NoteInbox::leaveFolder(QString *log)
         if (linked.contains(e.id().toString()))
             continue; // the next sync tries again, or it is of another service
         // Written there to be sent, so it still is. What is known about it goes along, or a note
-        // whose answer got lost could be sent twice.
+        // whose answer got lost could be sent twice. Ticked off ones were not sent.
+        const QString text = rememberPlainText(e);
+        const bool send = e.status() != NotebookEntryStatus::Completed && !isMarked(text);
         const QString oldKey = stateKey(e.id().toString());
         QVariantMap state = m_settings.value(oldKey).toMap();
         const bool known = state.value("created").toString() == ttFormatDate(e.creationDateTime());
-        const NotebookEntry copy = goHome(e, e.status() != NotebookEntryStatus::Completed && !isMarked(rememberPlainText(e)));
+        const NotebookEntry copy = copyTo(e, send && !ownFolder() ? text + "\n\n#" + m_kind : text,
+                                          send ? folder() : m_service->defaultNotesNotebook().id());
         if (!copy.isValid()) {
             *log += QString("Could not be moved to the notes: %1\n").arg(e.title());
             continue;
@@ -177,18 +241,16 @@ void NoteInbox::leaveFolder(QString *log)
             m_settings.remove(newKey);
         }
     }
-    const QString name = m_service->notebook(folder).name(), told = "inboxFiles/" + m_kind;
+    const QString name = m_service->notebook(old).name(), told = "inboxFiles/" + m_kind;
     removeEmptyFolder(m_service, key);
-    m_settings.sync();
     if (!m_settings.contains(key)) {
         m_settings.remove(told);
-        m_settings.remove("inboxNamed/" + m_kind);
-        m_settings.remove("inboxBrought/" + m_kind);
-        *log += QString("The folder %1 is no longer needed and was removed.\n").arg(name);
+        *log += QString("The empty task folder %1 was removed.\n").arg(name);
     } else if (files > 0 && m_settings.value(told).toInt() != files) {
         m_settings.setValue(told, files);
-        *log += QString("%1 entries with attachments stay in the folder %2, because only you can move them.\n").arg(files).arg(name);
+        *log += QString("%1 entries with attachments stay in the task folder %2, because only you can move them.\n").arg(files).arg(name);
     }
+    m_settings.sync();
 }
 
 bool NoteInbox::remove(const NotebookEntry &entry)
@@ -204,8 +266,13 @@ QList<NewNote> NoteInbox::take(QString *log)
     QList<NewNote> out;
     const QSet<QString> linked = linkedEntries();
     NotebookEntryFilter f;
-    f.setParentNotebookId(m_service->defaultNotesNotebook().id());
-    const QList<NotebookEntry> entries = m_service->notebookEntries(f);
+    f.setParentNotebookId(folder());
+    QList<NotebookEntry> entries = m_service->notebookEntries(f);
+    const int own = ownFolder() ? entries.size() : 0; // these need no tag
+    if (ownFolder()) {
+        f.setParentNotebookId(m_service->defaultNotesNotebook().id());
+        entries += m_service->notebookEntries(f);
+    }
     QSet<QString> here;
     for (int i = 0; i < entries.size(); ++i) {
         const QString id = entries.at(i).id().toString();
@@ -217,7 +284,7 @@ QList<NewNote> NoteInbox::take(QString *log)
             continue;
         bool tagged = false;
         NewNote n = read(e, &tagged);
-        if (!tagged || n.title.isEmpty() || isMarked(n.text))
+        if ((i >= own && !tagged) || n.title.isEmpty() || isMarked(n.text))
             continue;
         const QString created = ttFormatDate(e.creationDateTime()), hash = hashOf(n);
         QVariantMap state = m_settings.value(stateKey(id)).toMap();
@@ -250,7 +317,7 @@ QList<NewNote> NoteInbox::take(QString *log)
         out << n;
     }
     m_settings.sync();
-    if (m_settings.contains("inbox/" + m_kind)) // something may still wait in the old folder
+    if (m_settings.contains("inboxOld/" + m_kind)) // something may still wait in the old folder
         return out;
     m_settings.beginGroup(m_kind + "New");
     const QStringList known = m_settings.childKeys();

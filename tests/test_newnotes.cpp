@@ -99,9 +99,15 @@ struct Phone {
         last = notionFetch(job);
         store.apply(last, &log);
     }
-    QString inbox() const { return remember.defaultNotesNotebook().id().toString(); }
-    // As the user does it: a note with the tag.
-    QString add(const char *title, const char *text) { return put(inbox(), title, QString(text) + "\n#Notion"); }
+    QString builtIn() const { return remember.defaultNotesNotebook().id().toString(); }
+    QString inbox() const
+    {
+        foreach (const Notebook &n, remember.books)
+            if (n.name() == "Notion" && n.domain() == NotebookDomain::Notes)
+                return n.id().toString();
+        return builtIn();
+    }
+    QString add(const char *title, const char *text) { return put(inbox(), title, text); }
     QString put(const QString &folder, const char *title, const QString &text)
     {
         NotebookEntry e;
@@ -139,7 +145,7 @@ static void testSent()
 {
     Phone p;
     p.sync();
-    CHECK(notion.posts.isEmpty() && p.remember.books.size() == 2);
+    CHECK(notion.posts.isEmpty() && p.remember.books.size() == 3 && p.inbox() != p.builtIn());
     CHECK(p.last.parents.size() == 2 && p.last.parents.first() == QString(kHome) + "|Home");
     p.add("Shopping", "milk\nbread");
     p.add("", "Only a text\nmore");
@@ -147,7 +153,6 @@ static void testSent()
     CHECK(notion.posts.size() == 2 && p.waiting() == 0);
     const QByteArray sent = notion.posts.at(0) + notion.posts.at(1);
     CHECK(sent.contains("workspace") && sent.contains("Shopping") && sent.contains("milk") && sent.contains("Only a text"));
-    CHECK(!sent.toLower().contains("#notion"));
     p.sync();
     p.sync();
     CHECK(notion.posts.size() == 2 && p.count("Shopping") == 1);
@@ -156,18 +161,19 @@ static void testSent()
               && e.description().text().startsWith(QString::fromUtf8("\xE2\x80\x94 Notion")));
 }
 
+// In the built-in folder only the tag sends a note.
 static void testTag()
 {
     Phone p;
     p.sync();
-    p.put(p.inbox(), "Private", "not #notional, #notion_x, a#notion or #icloud");
-    p.put(p.inbox(), "Tagged", "#other");
-    p.put(p.inbox(), "", "#notion");
+    p.put(p.builtIn(), "Private", "not #notional, #notion_x, a#notion or #icloud");
+    p.put(p.builtIn(), "Tagged", "#other");
+    p.put(p.builtIn(), "", "#notion");
     p.sync();
-    CHECK(notion.posts.isEmpty() && p.waiting() == 3);
-    p.put(p.inbox(), "#NOTION Shopping", "buy #notion milk\nbread");
+    CHECK(notion.posts.isEmpty() && p.in(p.builtIn()).size() == 3);
+    p.put(p.builtIn(), "#NOTION Shopping", "buy #notion milk\nbread");
     p.sync();
-    CHECK(notion.posts.size() == 1 && p.waiting() == 3 && p.count("Shopping") == 1);
+    CHECK(notion.posts.size() == 1 && p.in(p.builtIn()).size() == 4 && p.count("Shopping") == 1);
     CHECK(notion.posts.first().contains("buy milk") && !notion.posts.first().toLower().contains("#notion"));
 }
 
@@ -203,7 +209,7 @@ static void testRefused()
     p.sync();
     p.sync();
     CHECK(notion.posts.size() == 2 && p.waiting() == 1);
-    p.remember.entries[id].m_description.setText("oat milk #notion");
+    p.remember.entries[id].m_description.setText("oat milk");
     notion.status = 200;
     p.sync();
     CHECK(notion.posts.size() == 3 && p.waiting() == 0 && p.count("Shopping") == 1);
@@ -304,48 +310,54 @@ static void testChoice()
     CHECK(r.count("Trip") == 1 && r.count("Home") == 0 && r.last.roots.contains(QString(kOther) + "|Trip"));
 }
 
-// 0.12.0 had the notes in a folder of their own.
-static void testHome()
+// 0.12.0 had the notes in a folder for tasks.
+static QString asIn012(Phone *p)
 {
-    Phone p;
-    p.sync();
-    Notebook old;
-    old.setName("Notion");
-    p.remember.addNotebook(&old, 1);
-    const QString folder = old.id().toString();
-    QSettings().setValue("inbox/notion", folder);
-    foreach (const NotebookEntry &e, p.remember.entries) {
-        NotebookEntry &m = p.remember.entries[e.id().toString()];
-        m.m_parent = old.id();
+    const QString folder = p->inbox();
+    p->remember.books[folder].m_domain = NotebookDomain::Tasks;
+    QSettings().setValue("inboxBrought/notion", true);
+    foreach (const NotebookEntry &e, p->remember.entries) {
+        NotebookEntry &m = p->remember.entries[e.id().toString()];
         m.m_status = NotebookEntryStatus::NotCompleted;
         if (e.title() == "Trip") // edited, not sent yet
             m.m_description.setText(e.description().text() + " here");
     }
-    const QString lost = p.put(folder, "Shopping", "milk\nbread"); // sent, but the answer got lost
+    return folder;
+}
+
+static void testMoved(bool onlyTaskFolders)
+{
+    Phone p;
+    p.sync();
+    const QString old = asIn012(&p);
+    const QString lost = p.put(old, "Shopping", "milk\nbread"); // sent, but the answer got lost
     QVariantMap state;
     state.insert("created", ttFormatDate(p.remember.entries[lost].m_created));
     state.insert("uuid", "U");
     state.insert("tried", QDateTime::currentDateTime().addSecs(-60));
     QSettings().setValue("notionNew/" + lost, state);
     notion.made = true;
-    p.put(folder, "Written there", "new");
-    p.remember.entries[p.put(folder, "Ticked off", "x")].m_status = NotebookEntryStatus::Completed;
-    const QString file = p.put(folder, "Photo", "x");
+    p.put(old, "Written there", "new");
+    p.remember.entries[p.put(old, "Ticked off", "x")].m_status = NotebookEntryStatus::Completed;
+    const QString file = p.put(old, "Photo", "x");
     p.remember.entries[file].m_attachments << 1;
+    p.remember.onlyTaskFolders = onlyTaskFolders;
 
-    // Remember takes nothing: all stays as it is.
+    // Remember takes no notes: all stays as it is.
     p.remember.refuseAdds = true;
     NotionJob job;
     p.log.clear();
     p.store.checkPhone(&p.log);
     p.store.fillJob(&job, &p.log);
-    CHECK(p.in(folder).size() == 6 && p.in(p.inbox()).isEmpty() && job.fresh.isEmpty() && job.known.size() == 2);
+    CHECK(p.in(old).size() == 6 && job.fresh.isEmpty() && job.known.size() == 2);
+    CHECK(p.log.contains("made no folder") == onlyTaskFolders && (p.inbox() == p.builtIn()) == onlyTaskFolders);
     p.remember.refuseAdds = false;
 
     p.log.clear();
     p.store.checkPhone(&p.log);
     p.store.fillJob(&job, &p.log);
-    CHECK(p.in(folder).size() == 1 && p.remember.entries.size() == 6 && p.log.contains("2 Notion notes are real notes"));
+    CHECK(p.in(old).size() == 1 && p.remember.entries.size() == 6 && p.log.contains("2 Notion notes moved"));
+    CHECK(p.in(p.inbox()).size() == (onlyTaskFolders ? 5 : 4) && !p.log.contains("made no folder"));
     CHECK(p.store.phoneEdits().size() == 1 && p.store.phoneEdits().first().title == "Trip" && job.known.size() == 2);
     CHECK(job.fresh.size() == 2);
     foreach (const NewNote &n, job.fresh)
@@ -358,9 +370,21 @@ static void testHome()
     // The last one is gone, and so is the folder.
     p.remember.entries.remove(file);
     p.sync();
-    CHECK(p.remember.books.size() == 2 && !QSettings().contains("inbox/notion") && p.log.contains("removed"));
+    CHECK(p.remember.books.size() == (onlyTaskFolders ? 2 : 3) && !p.remember.books.contains(old) && p.log.contains("removed"));
     p.sync();
     CHECK(p.log.isEmpty() && notion.posts.size() == 1 && p.remember.entries.size() == 5);
+
+    // An update of the phone or the app may make the folder possible after all.
+    p.remember.onlyTaskFolders = false;
+    QSettings().remove("inboxNone/notion");
+    p.sync();
+    p.sync();
+    CHECK(p.inbox() != p.builtIn() && p.in(p.builtIn()).size() == 1 && p.count("Trip") == 1 && notion.posts.size() == 1);
+    // The user's own move is kept from then on.
+    const QString moved = p.in(p.inbox()).first().id().toString();
+    p.remember.entries[moved].m_parent = NotebookId(p.builtIn());
+    p.sync();
+    CHECK(p.in(p.builtIn()).size() == 2 && p.remember.entries.size() == 5 && p.log.isEmpty() && notion.posts.size() == 1);
 }
 
 static void testUnread()
@@ -385,7 +409,8 @@ int main(int argc, char **argv)
     testRefused();
     testLostAnswer();
     testKept();
-    testHome();
+    testMoved(false);
+    testMoved(true);
     testUnread();
     testChoice();
     return result("newnotes");

@@ -35,7 +35,7 @@ private:
     bool remove(const QString &key, QString *log);
     void noteCreated(const NewNoteResult &made, QString *log);
     bool wants(const QVariantMap &base, const SyncChoice &lists) const;
-    void leaveFolder(QString *log);
+    void bringNotes(QString *log);
     void leaveOut(const QString &key, int *count, QString *log);
     void forget(const QString &key);
     bool followList(const IcItem &item, const bb::pim::notebook::NotebookId &folder, QString *log);

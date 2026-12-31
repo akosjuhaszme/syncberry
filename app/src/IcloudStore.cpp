@@ -48,7 +48,7 @@ static bool isDone(const NotebookEntry &entry)
 }
 
 IcloudStore::IcloudStore(NotebookService *service)
-    : m_service(service), m_inbox(service, "icloud")
+    : m_service(service), m_inbox(service, "icloud", "iCloud Notes")
 {
 }
 
@@ -173,21 +173,24 @@ static QString leftOutLine(int count)
     return QString("%1 iCloud entries taken off the phone, because their list or folder is not chosen. They stay in iCloud.\n").arg(count);
 }
 
-// Up to 0.12.0 the notes were in a folder of their own, where they looked like tasks.
-void IcloudStore::leaveFolder(QString *log)
+// Up to 0.11.0 the notes were in the built-in folder, in 0.12.0 in one for tasks.
+void IcloudStore::bringNotes(QString *log)
 {
+    m_inbox.makeFolder(log);
     int count = 0;
+    bool all = true;
     const QStringList keys = keysOf("icEntry");
     for (int i = 0; i < keys.size(); ++i) {
         const QString baseKey = "icBase/" + keys.at(i), entryKey = "icEntry/" + keys.at(i);
         const QVariantMap base = m_settings.value(baseKey).toMap();
         const NotebookEntry old = entryOf(keys.at(i));
         if (base.value("record").toString().startsWith("Reminder/") || !isOurs(old, base) || !old.attachments().isEmpty()
-                || !m_inbox.inOldFolder(old))
+                || !m_inbox.mustMove(old))
             continue;
-        const NotebookEntry copy = m_inbox.goHome(old);
+        const NotebookEntry copy = m_inbox.bring(old);
         if (!copy.isValid()) {
             *log += QString("Could not be moved to the notes: %1\n").arg(old.title());
+            all = false;
             continue;
         }
         QVariantMap moved = base; // the rest stays, so edits are still seen
@@ -199,20 +202,24 @@ void IcloudStore::leaveFolder(QString *log)
             m_settings.setValue(baseKey, base);
             m_settings.setValue(entryKey, old.id().toString());
             m_service->deleteNotebookEntry(copy.id());
+            all = false;
             continue;
         }
         ++count;
     }
     if (count)
-        *log += QString("%1 iCloud notes are real notes in Remember again.\n").arg(count);
-    m_inbox.leaveFolder(log);
+        *log += QString("%1 iCloud notes moved to their folder under Notes.\n").arg(count);
+    if (all)
+        m_inbox.brought();
+    m_inbox.emptyOld(log);
 }
 
 void IcloudStore::fillJob(IcJob *job, QString *log)
 {
-    leaveFolder(log);
-    if (job->notes)
+    if (job->notes) {
+        bringNotes(log);
         job->fresh = m_inbox.take(log);
+    }
     job->lists = SyncChoice::load("icloud");
     job->folders = SyncChoice::load("icnotes");
     const QStringList keys = keysOf("icEntry");
@@ -389,8 +396,7 @@ bool IcloudStore::write(const IcItem &item, const NotebookId &folder, QString *l
     d.setText(text);
     entry.setTitle(item.title);
     entry.setDescription(d);
-    const NotebookId home = exists ? entry.parentNotebookId() : folder;
-    entry.setStatus(item.isNote && home.toString() == m_service->defaultNotesNotebook().id().toString() ? NotebookEntryStatus::NotActionable
+    entry.setStatus(item.isNote ? NotebookEntryStatus::NotActionable
                     : completed ? NotebookEntryStatus::Completed : NotebookEntryStatus::NotCompleted);
     if (item.due.isValid())
         entry.setDueDateTime(item.due);
@@ -481,7 +487,7 @@ int IcloudStore::apply(const IcResult &result, QString *log)
             leaveOut(keyOf(item.record), &left, log);
             continue;
         }
-        NotebookId folder = m_service->defaultNotesNotebook().id();
+        NotebookId folder = m_inbox.folder();
         // A completed one is only looked up, so it needs no folder.
         if (!item.isNote && !item.completed) {
             if (!folders.contains(item.list))
