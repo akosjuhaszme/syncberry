@@ -99,7 +99,7 @@ public:
     NotebookServiceResult::Type addNotebook(Notebook *n, int)
     {
         foreach (const Notebook &b, books)
-            if (b.m_name == n->m_name)
+            if (b.m_name == n->m_name || n->m_name == refusedName)
                 return NotebookServiceResult::Fail;
         if (onlyTaskFolders)
             n->m_domain = NotebookDomain::Tasks;
@@ -150,6 +150,7 @@ public:
     QMap<QString, Notebook> books;
     QMap<QString, NotebookEntry> entries;
     bool refuseAdds, onlyTaskFolders;
+    QString refusedName; // as if a deleted folder still had it
 
 private:
     QDateTime m_clock;

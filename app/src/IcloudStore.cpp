@@ -11,7 +11,7 @@
 using namespace bb::pim::notebook;
 
 static const char *kFolderPrefix = "iCloud: ";
-static const char *kNoteMark = "\xE2\x80\x94 iCloud"; // Remember shows the first line in its lists
+static const char *kNoteMark = "\xE2\x80\x94 iCloud"; // first line of a note that is not in our folder
 static const char *kCopySuffix = " (phone version)";
 
 // Settings, where <key> is the CloudKit record name with '_' for '/':
@@ -86,14 +86,45 @@ void IcloudStore::forget(const QString &key)
     m_settings.remove("icBase/" + key);
 }
 
+static QString withMark(const QString &text)
+{
+    return QString::fromUtf8(kNoteMark) + "\n\n" + text;
+}
+
+static QString withoutMark(const QString &text)
+{
+    const QString mark = QString::fromUtf8(kNoteMark);
+    return text == mark || text.startsWith(mark + "\n") ? text.mid(mark.size()).trimmed() : text;
+}
+
+// Notes in a folder called iCloud Notes need no line that says so. They had one up to 0.14.0.
+void IcloudStore::dropMark(const QString &key, NotebookEntry entry, QVariantMap base)
+{
+    const QString text = rememberPlainText(entry), bare = withoutMark(text);
+    if (!m_inbox.ownFolder() || bare == text || base.value("record").toString().startsWith("Reminder/"))
+        return;
+    const bool edited = hashOf(entry) != base.value("hash").toString();
+    NotebookEntryDescription d;
+    d.setText(bare);
+    entry.setDescription(d);
+    if (m_service->updateNotebookEntry(entry, entry.parentNotebookId()) != NotebookServiceResult::Success || edited)
+        return;
+    const NotebookEntry written = m_service->notebookEntry(entry.id());
+    base.insert("hash", hashOf(written.isValid() ? written : entry));
+    m_settings.setValue("icBase/" + key, base);
+}
+
 void IcloudStore::checkPhone(QString *log)
 {
     QMap<QString, QString> missing; // content hash -> key
     const QStringList keys = keysOf("icEntry");
     for (int i = 0; i < keys.size(); ++i) {
         const QVariantMap base = m_settings.value("icBase/" + keys.at(i)).toMap();
-        if (isOurs(entryOf(keys.at(i)), base))
+        const NotebookEntry e = entryOf(keys.at(i));
+        if (isOurs(e, base)) {
+            dropMark(keys.at(i), e, base);
             continue;
+        }
         m_settings.remove("icEntry/" + keys.at(i));
         missing.insertMulti(base.value("hash").toString(), keys.at(i));
     }
@@ -187,7 +218,8 @@ void IcloudStore::bringNotes(QString *log)
         if (base.value("record").toString().startsWith("Reminder/") || !isOurs(old, base) || !old.attachments().isEmpty()
                 || !m_inbox.mustMove(old))
             continue;
-        const NotebookEntry copy = m_inbox.bring(old);
+        const QString text = rememberPlainText(old), shown = m_inbox.ownFolder() ? withoutMark(text) : text;
+        const NotebookEntry copy = m_inbox.bring(old, shown);
         if (!copy.isValid()) {
             *log += QString("Could not be moved to the notes: %1\n").arg(old.title());
             all = false;
@@ -195,8 +227,11 @@ void IcloudStore::bringNotes(QString *log)
         }
         QVariantMap moved = base; // the rest stays, so edits are still seen
         moved.insert("created", ttFormatDate(copy.creationDateTime()));
+        if (hashOf(old) == base.value("hash").toString())
+            moved.insert("hash", hashOf(copy));
         m_settings.setValue(baseKey, moved);
         m_settings.setValue(entryKey, copy.id().toString());
+        m_inbox.added();
         m_settings.sync(); // the link must be safe before the old one is gone
         if (m_service->deleteNotebookEntry(old.id()) != NotebookServiceResult::Success && m_service->notebookEntry(old.id()).isValid()) {
             m_settings.setValue(baseKey, base);
@@ -351,11 +386,16 @@ bool IcloudStore::write(const IcItem &item, const NotebookId &folder, QString *l
     if (!exists && item.completed) // completed before it ever got to the phone
         return true;
     // Remember's own repetition would make dates of its own next to Apple's, so it is only text.
-    const QString text = item.isNote ? QString::fromUtf8(kNoteMark) + "\n\n" + item.text.trimmed()
+    const QString text = item.isNote ? (m_inbox.ownFolder() ? item.text.trimmed() : withMark(item.text.trimmed()))
                        : item.repeats.isEmpty() ? item.text
                        : item.text.isEmpty() ? item.repeats : item.repeats + "\n\n" + item.text;
-    const QString source = hashOf(item.title, text) + "|" + ttFormatDate(item.due) + "|" + (item.completed ? "1" : "0");
-    if (exists && base.value("source").toString() == source) { // nothing new to show, edits made here stay
+    const QString rest = "|" + ttFormatDate(item.due) + "|" + (item.completed ? "1" : "0");
+    const QString source = hashOf(item.title, item.isNote ? item.text.trimmed() : text) + rest;
+    const QString before = base.value("source").toString();
+    // Up to 0.14.0 the source of a note had the mark in it.
+    if (exists && (before == source || (item.isNote && before == hashOf(item.title, withMark(item.text.trimmed())) + rest))) {
+        // Nothing new to show, edits made here stay.
+        base.insert("source", source);
         base.insert("stamp", item.stamp);
         m_settings.setValue("icBase/" + key, base);
         return true;
@@ -402,6 +442,8 @@ bool IcloudStore::write(const IcItem &item, const NotebookId &folder, QString *l
         entry.setDueDateTime(item.due);
     else
         entry.resetDueDateTime();
+    if (item.isNote && !exists)
+        m_inbox.adding(item.title, text);
     r = exists ? m_service->updateNotebookEntry(entry, entry.parentNotebookId()) : m_service->addNotebookEntry(&entry, folder);
     if (r != NotebookServiceResult::Success) {
         *log += QString("Error (%1) at: %2\n").arg(int(r)).arg(item.title);
@@ -415,6 +457,8 @@ bool IcloudStore::write(const IcItem &item, const NotebookId &folder, QString *l
     if (!item.isNote)
         from.insert("list", keyOf(item.list));
     save(key, written.isValid() ? written : entry, from);
+    if (item.isNote)
+        m_inbox.added();
     if (completed != item.completed) { // still an edit made here
         QVariantMap b = m_settings.value("icBase/" + key).toMap();
         b.insert("completed", item.completed);
@@ -430,6 +474,7 @@ bool IcloudStore::remove(const QString &key, QString *log)
     if (isOurs(e, base)) {
         if (hashOf(e) != base.value("hash").toString() || !e.attachments().isEmpty()) {
             *log += QString("Deleted or locked in iCloud but changed on the phone, so it stays here: %1\n").arg(e.title());
+            m_inbox.keep(e);
         } else {
             const NotebookServiceResult::Type r = m_service->deleteNotebookEntry(e.id());
             if (r != NotebookServiceResult::Success && m_service->notebookEntry(e.id()).isValid()) {
@@ -445,7 +490,7 @@ bool IcloudStore::remove(const QString &key, QString *log)
 
 void IcloudStore::noteCreated(const NewNoteResult &made, QString *log)
 {
-    const NotebookEntry note = m_inbox.settle(made, QString::fromUtf8(kNoteMark), log);
+    const NotebookEntry note = m_inbox.settle(made, m_inbox.ownFolder() ? QString() : QString::fromUtf8(kNoteMark), log);
     if (!made.remote.isEmpty())
         *log += QString("New note in iCloud: %1\n").arg(made.note.title);
     SyncChoice choice = SyncChoice::load("icnotes");
@@ -455,11 +500,11 @@ void IcloudStore::noteCreated(const NewNoteResult &made, QString *log)
     }
     if (!note.isValid())
         return;
-    const QString key = keyOf(made.remote), text = QString::fromUtf8(kNoteMark) + "\n\n" + made.note.text;
+    const QString key = keyOf(made.remote), text = m_inbox.ownFolder() ? made.note.text : withMark(made.note.text);
     QVariantMap from;
     from.insert("record", made.remote);
     from.insert("stamp", made.stamp);
-    from.insert("source", hashOf(made.note.title, text) + "||0");
+    from.insert("source", hashOf(made.note.title, made.note.text) + "||0");
     save(key, note, from);
     QVariantMap base = m_settings.value("icBase/" + key).toMap();
     base.insert("hash", hashOf(made.note.title, text));

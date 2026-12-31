@@ -47,6 +47,9 @@ class SyncController : public QObject
     Q_PROPERTY(bool icloudNotes READ icloudNotes NOTIFY tokenChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     Q_PROPERTY(QString log READ log NOTIFY logChanged)
+    // Folders with the notes of the services, empty if a service has none of its own
+    Q_PROPERTY(QString notionFolder READ notionFolder NOTIFY busyChanged)
+    Q_PROPERTY(QString icloudFolder READ icloudFolder NOTIFY busyChanged)
     Q_PROPERTY(QString lastSync READ lastSync NOTIFY busyChanged)
     // When the system last started the background program, empty if never.
     Q_PROPERTY(QString lastWake READ lastWake NOTIFY busyChanged)
@@ -91,6 +94,8 @@ public:
     bool busy() const { return m_busy; }
     QString log() const; // newest line first
     QString lastSync() const;
+    QString notionFolder() const { return m_notion.folderName(); }
+    QString icloudFolder() const { return m_icloud.folderName(); }
     QString lastBackground() const;
     QString lastWake() const;
     // Syncs unless there was a sync recently; ends with backgroundDone().

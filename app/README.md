@@ -1,4 +1,4 @@
-# SyncBerry (v0.14.0): how the sync behaves
+# SyncBerry (v0.15.0): how the sync behaves
 
 TickTick ↔ BlackBerry 10 Remember, Notion ↔ Remember, and iCloud → Remember (new notes both ways). Native Cascades app.
 
@@ -23,14 +23,14 @@ Build: `.github/workflows/remembersync.yml`. bb10-build compiles, and the BlackB
 
 ## Notion
 
-- **From Notion:** pages shared with your Notion connection are in the folder `Notion` under Notes in Remember, starting with a `— Notion` line. They are never sent to TickTick. (0.12.0 made it a folder for tasks. The app moves everything, with edits and unsent notes, into one for notes and removes the old one, `Notion (old)`, once it is empty. Entries with attachments stay there until you move them.)
+- **From Notion:** pages shared with your Notion connection are in the folder `Notion` under Notes in Remember (`Notion Notes` if the phone refuses that name). They are never sent to TickTick. (0.12.0 made it a folder for tasks. The app moves everything, with edits and unsent notes, into one for notes and removes the old one, `Notion (old)`, once it is empty. Entries with attachments stay there until you move them.)
 - **Content:** plain text. Checkboxes, lists, tables, code and links stay readable; images and files appear only as `[image]` or `[file]`. Subpages are notes of their own. Database entries arrive without their properties. A note holds up to 20,000 characters.
 - **DayBerry:** the journal app can ask for the Notion key, so that it has to be entered only once. SyncBerry gives it only after you tap Allow, each time, and only to DayBerry. The journal is a database in Notion; uncheck "DayBerry Journal" under *Choose what to sync* if its entries should not come to Remember too.
 - **Edited on the phone:** the title and text go to Notion if the connection has the "Update content" capability. Only the changed characters or lines are replaced, so formatting elsewhere stays. `☐`, `☑` and `- ` at the start of a line become checkboxes and bullets.
 - **Not sent:** changes to links, mentions, images, tables or subpage lines, pages too long for one note, and an edit that removes most of the text. The log says why, and the edit stays on the phone.
 - **Changed on both sides:** Notion wins and the phone's version is kept as a copy.
 - **Many at once:** more than five edited notes need your approval.
-- **New notes:** a note added to the folder `Notion` becomes a page in Notion with the next sync and stays where it is. In the built-in "Unfiled Entries - Notes" folder, a note with `#notion` in its text is sent too; that is also the way if the phone makes no folder for notes (the log says so). Remember's own tags cannot be read or set by apps. With a personal access token the page goes to the top of your Private section. With an internal connection it goes under the page chosen in the menu, or else a page called "SyncBerry", or the only top-level page shared with it. Needs the "Insert content" capability. Entries with attachments are not sent.
+- **New notes:** a note added to the folder `Notion` becomes a page in Notion with the next sync and stays where it is. In the built-in "Unfiled Entries - Notes" folder, a note with `#notion` in its text is sent too; that is also the way if the phone makes no folder for notes (the log says so; notes then start with a line that names their service). Remember's own tags cannot be read or set by apps. With a personal access token the page goes to the top of your Private section. With an internal connection it goes under the page chosen in the menu, or else a page called "SyncBerry", or the only top-level page shared with it. Needs the "Insert content" capability. Entries with attachments are not sent.
 - **Which token:** a personal access token sees every page you can see, new ones too. An internal connection sees only the pages shared with it, and their subpages.
 - **Pages that could not be read** are named in the log, with the reason.
 - **Deleted on the phone:** the page stays in Notion and does not come back, unless you choose "Bring back entries deleted here".
@@ -53,7 +53,7 @@ Right after a service is connected, and later under ⋮ > *Choose what to sync*,
 - **New notes:** a note added to the folder `iCloud Notes`, or with `#icloud` in its text in the built-in notes folder, becomes a note in iCloud's default folder, up to 60 KB of plain text. The phone chooses the note's id before sending it, so a lost answer cannot create it twice.
 - **Otherwise one way:** nothing that exists in iCloud is ever changed. What you edit, tick off or delete on the phone stays on the phone.
 - **Reminders:** each list gets a folder `iCloud: <list>`, with title, notes and due date. Only open reminders arrive; one completed in iCloud is completed in Remember too. A repeating one starts with a line such as `Repeats every week on Mon`; its date moves on when it is completed in iCloud, and it is then open again here. Lists shared by others, alerts, subtask nesting, tags and pictures are left out.
-- **Notes:** plain text in the folder `iCloud Notes` under Notes in Remember, starting with a `— iCloud` line. Checklists and bullets are kept, tables, pictures and tags show as `[attachment]`. Locked notes are never read. Notes can be left out in Settings.
+- **Notes:** plain text in the folder `iCloud Notes` under Notes in Remember. Checklists and bullets are kept, tables, pictures and tags show as `[attachment]`. Locked notes are never read. Notes can be left out in Settings.
 - **Changed on both sides:** iCloud wins and the phone's text is kept as a note.
 - **Deleted in iCloud, or locked there:** deleted from the phone too, unless you edited it there. This only happens when Apple says so for that very entry, never because it is missing from a list.
 - **Deleted on the phone:** does not come back, unless you choose "Bring back entries deleted here".

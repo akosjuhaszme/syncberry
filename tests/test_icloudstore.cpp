@@ -5,6 +5,7 @@
 #include "check.h"
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QTemporaryDir>
 
 using namespace bb::pim::notebook;
@@ -186,11 +187,35 @@ static void testNewNote()
     p.store.fillJob(&job, &p.log);
     CHECK(p.remember.entries.size() == 2 && job.fresh.isEmpty() && p.store.editedHere() == 0 && !p.remember.notebook(old).isValid());
     CHECK(p.folderOf("Plan") == "iCloud Notes");
+
+    // Up to 0.14.0 the notes began with a line that named iCloud, also in what is remembered of them.
+    QString plan;
+    foreach (const NotebookEntry &n, p.remember.entries)
+        if (n.title() == "Plan")
+            plan = n.id().toString();
+    const QString marked = QString::fromUtf8("\xE2\x80\x94 iCloud\n\nchanged");
+    const QString hash = QString::fromLatin1(QCryptographicHash::hash((QString("Plan") + QChar(0x1f) + marked.simplified()).toUtf8(), QCryptographicHash::Sha1).toHex());
+    CHECK(p.remember.entries[plan].description().text() == "changed");
+    for (int edited = 0; edited < 2; ++edited) {
+        p.remember.entries[plan].m_description.setText(marked + (edited ? " here" : ""));
+        const QString key = "icBase/" + QString(uuid).replace('/', '_');
+        QVariantMap b = QSettings().value(key).toMap();
+        b.insert("hash", hash);
+        b.insert("source", hash + "||0");
+        QSettings().setValue(key, b);
+        back.stamp = QString("7%1").arg(edited);
+        CHECK(p.sync(back) == 0 && p.remember.entries.size() == 2 && p.store.editedHere() == edited);
+        CHECK(p.remember.entries[plan].description().text() == (edited ? "changed here" : "changed"));
+    }
+    p.remember.entries[plan].m_description.setText("changed");
+    QVariantMap b = QSettings().value("icBase/" + uuid).toMap();
+    b.insert("hash", b.value("source").toString().section('|', 0, 0));
+    QSettings().setValue("icBase/" + uuid, b);
     back.text = "changed again";
     back.stamp = "8";
     CHECK(p.sync(back) == 0 && p.remember.entries.size() == 2);
     foreach (const NotebookEntry &n, p.remember.entries)
-        CHECK(n.title() != "Plan" || (n.status() == NotebookEntryStatus::NotActionable && n.description().text().endsWith("changed again")));
+        CHECK(n.title() != "Plan" || (n.status() == NotebookEntryStatus::NotActionable && n.description().text() == "changed again"));
 }
 
 static void testChoice()

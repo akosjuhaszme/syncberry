@@ -31,7 +31,10 @@ public:
     // Writes the changes to Remember. Returns how many notes failed.
     int apply(const NotionResult &result, QString *log);
 
+    QString folderName() const { return m_inbox.folderName(); }
+
 private:
+    QString noteText(const QString &pageText) const;
     bool isOurs(const bb::pim::notebook::NotebookEntry &entry, const QVariantMap &base) const;
     void bringNotes(QString *log);
     void leaveOut(const QString &pageId, int *count, QString *log);
@@ -40,7 +43,7 @@ private:
     bool write(const NotionPage &page, QString *log);
     bool remove(const QString &pageId, QString *log);
     void forget(const QString &pageId);
-    void moveMark(const QString &pageId, bb::pim::notebook::NotebookEntry entry, const QVariantMap &base);
+    void dropMark(const QString &pageId, bb::pim::notebook::NotebookEntry entry, const QVariantMap &base);
     void save(const QString &pageId, const bb::pim::notebook::NotebookEntry &entry, const QString &edited);
 
     bb::pim::notebook::NotebookService *m_service;
