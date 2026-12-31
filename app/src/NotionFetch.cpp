@@ -443,7 +443,7 @@ NotionResult notionFetch(const NotionJob &job)
     for (int i = 0; i < job.fresh.size(); ++i) {
         NewNoteResult made;
         if (result.needsParent || !http.timeLeft()) {
-            result.created << notSent(job.fresh.at(i), result.needsParent ? "choose the Notion page for new notes in the menu" : "no time left");
+            result.created << notSent(job.fresh.at(i), result.needsParent ? "choose the Notion page for new notes in Settings" : "no time left");
             continue;
         }
         made = createPage(&http, job.fresh.at(i), topLevel ? QString() : parent, unknown);

@@ -14,6 +14,10 @@ NavigationPane {
             id: choicePageDefinition
             source: "asset:///ChoicePage.qml"
         },
+        ComponentDefinition {
+            id: settingsPageDefinition
+            source: "asset:///SettingsPage.qml"
+        },
         SystemListDialog {
             id: parentDialog
             title: qsTr("New notes go under this Notion page")
@@ -31,7 +35,25 @@ NavigationPane {
             }
         }
     ]
-    onPopTransitionEnded: page.destroy()
+    onPopTransitionEnded: {
+        page.destroy();
+        if (sync.icloud == "code" && nav.top == mainPage)
+            codeBox.focusField();
+    }
+
+    // The code field is on the first page: go there from Settings when Apple asks for the code.
+    property string icloudState: sync.icloud
+    onIcloudStateChanged: if (ready && icloudState == "code") backToStart()
+    function backToStart() {
+        if (nav.top != mainPage)
+            nav.navigateTo(mainPage);
+    }
+    function openSettings() {
+        var page = settingsPageDefinition.createObject();
+        page.choiceRequested.connect(nav.openChoice);
+        page.parentRequested.connect(parentDialog.choose);
+        nav.push(page);
+    }
 
     // Right after connecting a service, before anything of it is brought to the phone.
     property bool ready: false
@@ -44,7 +66,7 @@ NavigationPane {
         nav.push(page);
     }
     function choiceSaved() {
-        nav.pop();
+        backToStart(); // the first page shows how the sync goes
         sync.syncNow();
     }
 
@@ -54,9 +76,15 @@ NavigationPane {
             title: qsTr("About")
             onTriggered: nav.push(aboutPageDefinition.createObject())
         }
+        settingsAction: SettingsActionItem {
+            title: qsTr("Settings")
+            onTriggered: nav.openSettings()
+        }
     }
 
+    // Status and what waits for an answer. Everything that is set once is in Settings.
     Page {
+        id: mainPage
         titleBar: TitleBar { title: "SyncBerry" }
         // The letters of the phone's own apps. They do not fire while a text field has focus.
         shortcuts: [
@@ -68,15 +96,10 @@ NavigationPane {
             ActionItem {
                 // While Apple waits for the code, the one button on the bar sends it.
                 title: sync.icloud == "code" ? qsTr("Finish sign-in") : qsTr("Sync")
-                ActionBar.placement: ActionBarPlacement.OnBar
+                imageSource: "asset:///images/ic_sync.png"
+                ActionBar.placement: ActionBarPlacement.Signature
                 enabled: (sync.connected || sync.icloud == "code") && !sync.busy
                 onTriggered: { if (sync.icloud == "code") codeBox.submit(); else sync.syncNow(); }
-            },
-            ActionItem {
-                title: qsTr("Choose what to sync")
-                ActionBar.placement: ActionBarPlacement.InOverflow
-                enabled: sync.connected && !sync.busy
-                onTriggered: nav.openChoice()
             },
             ActionItem {
                 title: qsTr("Bring back entries deleted here")
@@ -94,36 +117,6 @@ NavigationPane {
                 title: qsTr("Copy log")
                 ActionBar.placement: ActionBarPlacement.InOverflow
                 onTriggered: sync.copyLog()
-            },
-            ActionItem {
-                title: qsTr("Remove TickTick token")
-                ActionBar.placement: ActionBarPlacement.InOverflow
-                enabled: sync.hasToken
-                onTriggered: sync.clearToken()
-            },
-            ActionItem {
-                title: qsTr("Notion page for new notes")
-                ActionBar.placement: ActionBarPlacement.InOverflow
-                enabled: sync.hasNotion && !sync.busy && sync.notionPages.length > 0
-                onTriggered: parentDialog.choose()
-            },
-            ActionItem {
-                title: qsTr("Remove Notion token")
-                ActionBar.placement: ActionBarPlacement.InOverflow
-                enabled: sync.hasNotion && !sync.busy
-                onTriggered: sync.clearNotionToken()
-            },
-            ActionItem {
-                title: sync.icloudNotes ? qsTr("iCloud: leave out notes") : qsTr("iCloud: sync notes too")
-                ActionBar.placement: ActionBarPlacement.InOverflow
-                enabled: sync.hasIcloud && !sync.busy
-                onTriggered: sync.setIcloudNotes(!sync.icloudNotes)
-            },
-            ActionItem {
-                title: qsTr("Sign out of iCloud")
-                ActionBar.placement: ActionBarPlacement.InOverflow
-                enabled: sync.icloud != "" && !sync.busy
-                onTriggered: sync.icloudSignOut()
             }
         ]
         ScrollView {
@@ -136,65 +129,22 @@ NavigationPane {
                     textStyle.base: SystemDefaults.TextStyles.SubtitleText
                 }
                 Container {
-                    visible: !sync.hasToken
+                    visible: !sync.connected && sync.icloud != "code"
                     Label {
-                        text: qsTr("TickTick API token (web: Settings > Account > API Token):")
+                        text: qsTr("Nothing is connected yet. Connect TickTick, Notion or iCloud in Settings. Later you find Settings by swiping down from the top of the screen.")
                         multiline: true
                     }
-                    TextField {
-                        id: tokenField
-                        hintText: "tp_..."
-                        inputMode: TextFieldInputMode.Password
-                    }
                     Button {
-                        text: qsTr("Save TickTick token")
-                        onClicked: { sync.setToken(tokenField.text); tokenField.text = "" }
-                    }
-                }
-                Container {
-                    visible: !sync.hasNotion
-                    Label {
-                        text: qsTr("Notion notes (optional), also with a free Notion account:\n1. On a computer, open app.notion.com/developers and choose Personal access tokens.\n2. Tap New token, allow the Notion API to read, update and insert content, then Create token.\n3. Send the token to yourself by e-mail, copy it here, and delete the e-mail.\nNothing has to be shared page by page. You choose next what comes to the phone.")
-                        multiline: true
-                    }
-                    TextField {
-                        id: notionField
-                        hintText: "ntn_..."
-                        inputMode: TextFieldInputMode.Password
-                    }
-                    Button {
-                        text: qsTr("Save Notion token")
-                        onClicked: { sync.setNotionToken(notionField.text); notionField.text = "" }
-                    }
-                }
-                Container {
-                    visible: !sync.hasIcloud && sync.icloud != "code"
-                    Label {
-                        text: qsTr("Apple Reminders and Notes (optional). Only new notes are sent to iCloud, nothing there is changed. Uses the same sign-in as icloud.com, not an official Apple interface. The password is not stored, so Apple asks for it again from time to time:")
-                        multiline: true
-                    }
-                    TextField {
-                        id: appleField
-                        hintText: qsTr("Apple Account (e-mail address)")
-                        inputMode: TextFieldInputMode.EmailAddress
-                        text: sync.icloudAccount
-                    }
-                    TextField {
-                        id: applePasswordField
-                        hintText: qsTr("Password (not an app-specific one)")
-                        inputMode: TextFieldInputMode.Password
-                    }
-                    Button {
-                        text: qsTr("Sign in to iCloud")
-                        enabled: !sync.busy
-                        onClicked: { sync.icloudSignIn(appleField.text, applePasswordField.text); applePasswordField.text = "" }
+                        text: qsTr("Open Settings")
+                        onClicked: nav.openSettings()
                     }
                 }
                 Container {
                     id: codeBox
                     function submit() { sync.icloudSubmitCode(appleCodeField.text); appleCodeField.text = "" }
                     visible: sync.icloud == "code"
-                    onVisibleChanged: if (visible) appleCodeField.requestFocus()
+                    function focusField() { appleCodeField.requestFocus() }
+                    onVisibleChanged: if (visible) focusField()
                     Label {
                         text: qsTr("One more step: allow the sign-in on your iPhone, iPad or Mac, type the six-digit code it shows here, then tap Finish sign-in. Do not close SyncBerry until then:")
                         multiline: true
@@ -233,11 +183,6 @@ NavigationPane {
                     enabled: !sync.busy
                     onClicked: nav.openChoice()
                 }
-                Label {
-                    visible: sync.notionShared
-                    text: qsTr("Is a Notion page missing? This token sees only pages shared with its connection (in Notion: ••• > Connections). A personal access token sees all your pages: remove this token in the menu and enter that one.")
-                    multiline: true
-                }
                 Button {
                     visible: sync.notionNeedsParent && sync.notionPages.length > 0
                     text: qsTr("Choose the Notion page for new notes")
@@ -248,26 +193,6 @@ NavigationPane {
                     visible: sync.hasNotion || sync.hasIcloud
                     text: qsTr("To write a new note, add an entry in Remember to the folder \"New note → Notion\" or \"New note → iCloud\".")
                     multiline: true
-                }
-                Label {
-                    text: sync.writeBack ? qsTr("Send changes to TickTick: on") : qsTr("Send changes to TickTick: off")
-                }
-                Button {
-                    text: sync.writeBack ? qsTr("Stop sending changes") : qsTr("Send changes to TickTick")
-                    enabled: sync.hasToken && !sync.busy
-                    onClicked: { if (sync.writeBack) sync.disableWriteBack(); else sync.enableWriteBack(); }
-                }
-                Label {
-                    text: background.minutes > 0 ? qsTr("Background sync: every %1 minutes").arg(background.minutes)
-                                                 : qsTr("Background sync: off")
-                }
-                Button {
-                    text: qsTr("Change interval (15 / 30 / 60 min / off)")
-                    onClicked: background.next()
-                }
-                Button {
-                    text: qsTr("Test background program")
-                    onClicked: background.tryNow()
                 }
                 Label {
                     visible: sync.pending > 0
@@ -283,11 +208,6 @@ NavigationPane {
                 Label {
                     text: sync.busy ? qsTr("Syncing...")
                                     : (sync.lastSync ? qsTr("Last sync: %1").arg(sync.lastSync) : qsTr("Not synced yet."))
-                }
-                Label {
-                    text: sync.lastWake ? qsTr("Background program last started: %1").arg(sync.lastWake)
-                                        : qsTr("The background program has not started yet.")
-                    multiline: true
                 }
                 Label {
                     text: sync.lastBackground ? qsTr("Last background sync: %1").arg(sync.lastBackground)
