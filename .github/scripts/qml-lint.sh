@@ -16,6 +16,7 @@ check '^\s*import\s+Qt(Quick|\.labs)' 'QtQuick imports do not exist on BB10. Use
 check '\bproperty\s+(var|int64|qint64|quint64|long|float)\b' 'Unknown QML property type in Qt 4.8. Use int, real, bool, string, url, date or variant.'
 check '\bonLinkActivated\s*:' 'Cascades Label has no onLinkActivated. Use content.flags: TextContentFlag.ActiveText (links open by themselves).'
 check '^\s*(MouseArea|Rectangle|Text|Row|Column|Item|Flickable|Repeater|Loader)\s*\{' 'QtQuick element. Cascades uses Container, Label, ImageView, ScrollView, ComponentDefinition.'
+check '^\s*(enabled|visible|text|title)\s*:.*\.count\(\)' 'A binding is not updated when count() changes. Keep it in a property.'
 check '\banchors\.' 'Cascades has no anchors. Use layouts (StackLayout, DockLayout) and alignment.'
 check 'inputField\.inputMode\s*:\s*TextFieldInputMode' 'SystemPrompt inputField takes SystemUiInputMode, not TextFieldInputMode.'
 # SystemToast/SystemDialog/SystemPrompt/... live in bb.system: without the import the page cannot be created.

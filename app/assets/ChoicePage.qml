@@ -7,6 +7,9 @@ Page {
 
     property bool busy: sync.busy
     property bool loading: false
+    // For the button: a binding does not notice that sections.count() changed, so up to 0.16.0
+    // the button stayed disabled for good.
+    property bool filled: false
     onBusyChanged: if (!busy && loading) fill()
 
     function fill() {
@@ -21,6 +24,7 @@ Page {
             section.fill(list[i].items);
             sections.add(section);
         }
+        filled = list.length > 0;
     }
     function save() {
         for (var i = 0; i < sections.count(); i++)
@@ -36,7 +40,7 @@ Page {
             title: qsTr("Save and sync")
             imageSource: "asset:///images/ic_sync.png"
             ActionBar.placement: ActionBarPlacement.OnBar
-            enabled: !sync.busy && !choicePage.loading && sections.count() > 0
+            enabled: !sync.busy && choicePage.filled
             onTriggered: choicePage.save()
         }
     ]
@@ -48,6 +52,7 @@ Page {
     ]
     onCreationCompleted: load()
     function load() {
+        filled = false;
         loading = true;
         sync.loadLists();
         if (!sync.busy) // could not start
