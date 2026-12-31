@@ -133,18 +133,77 @@ int IcloudStore::restoreDeleted()
     return hidden.size();
 }
 
+// Whether the user wants the list of a reminder on the phone.
+bool IcloudStore::wants(const QVariantMap &base, const SyncChoice &lists) const
+{
+    const QString list = base.value("list").toString();
+    if (list.isEmpty() || lists.all())
+        return true;
+    foreach (const QString &id, lists.off)
+        if (keyOf(id) == list)
+            return false;
+    foreach (const QString &id, lists.on)
+        if (keyOf(id) == list)
+            return true;
+    return lists.automatic;
+}
+
+// Takes an entry off the phone that the user does not want there. iCloud keeps it.
+void IcloudStore::leaveOut(const QString &key, int *count, QString *log)
+{
+    QVariantMap base = m_settings.value("icBase/" + key).toMap();
+    const NotebookEntry e = entryOf(key);
+    if (isOurs(e, base)) {
+        if (hashOf(e) != base.value("hash").toString() || !e.attachments().isEmpty()) {
+            if (!base.value("leftOut").toBool())
+                *log += QString("No longer chosen, but changed on the phone, so it stays here: %1\n").arg(e.title());
+            base.insert("leftOut", true);
+            m_settings.setValue("icBase/" + key, base);
+            return;
+        }
+        if (m_service->deleteNotebookEntry(e.id()) != NotebookServiceResult::Success && m_service->notebookEntry(e.id()).isValid())
+            return; // next time
+        ++*count;
+    }
+    forget(key);
+}
+
+static QString leftOutLine(int count)
+{
+    return QString("%1 iCloud entries taken off the phone, because their list or folder is not chosen. They stay in iCloud.\n").arg(count);
+}
+
 void IcloudStore::fillJob(IcJob *job, QString *log)
 {
     if (job->notes) {
         m_inbox.makeFolder(log);
         job->fresh = m_inbox.take(log);
     }
+    job->lists = SyncChoice::load("icloud");
+    job->folders = SyncChoice::load("icnotes");
     const QStringList keys = keysOf("icEntry");
+    int left = 0;
     for (int i = 0; i < keys.size(); ++i) {
         const QVariantMap base = m_settings.value("icBase/" + keys.at(i)).toMap();
+        if (!wants(base, job->lists)) {
+            leaveOut(keys.at(i), &left, log);
+            continue;
+        }
         // Completed ones are only of interest again when they are open again.
         if (!base.value("source").toString().endsWith("|1"))
             job->known.insert(base.value("record").toString(), base.value("stamp").toString());
+    }
+    if (left)
+        *log += leftOutLine(left);
+    if (m_settings.contains("choiceDrop/icloud")) {
+        const QStringList folders = keysOf("icFolder");
+        for (int i = 0; i < folders.size(); ++i) {
+            QVariantMap list;
+            list.insert("list", folders.at(i));
+            if (!wants(list, job->lists))
+                removeEmptyFolder(m_service, "icFolder/" + folders.at(i));
+        }
+        m_settings.remove("choiceDrop/icloud");
     }
     const QStringList hidden = keysOf("icHidden");
     for (int i = 0; i < hidden.size(); ++i)
@@ -348,6 +407,11 @@ void IcloudStore::noteCreated(const NewNoteResult &made, QString *log)
     const NotebookEntry note = m_inbox.settle(made, QString::fromUtf8(kNoteMark), log);
     if (!made.remote.isEmpty())
         *log += QString("New note in iCloud: %1\n").arg(made.note.title);
+    SyncChoice choice = SyncChoice::load("icnotes");
+    if (!made.remote.isEmpty() && !choice.all()) { // written here, so it is wanted here
+        choice.on.insert(made.remote);
+        choice.save("icnotes");
+    }
     if (!note.isValid())
         return;
     const QString key = keyOf(made.remote), text = QString::fromUtf8(kNoteMark) + "\n\n" + made.note.text;
@@ -367,12 +431,19 @@ int IcloudStore::apply(const IcResult &result, QString *log)
     for (int i = 0; i < result.created.size(); ++i)
         noteCreated(result.created.at(i), log);
     QMap<QString, NotebookId> folders;
+    const SyncChoice lists = SyncChoice::load("icloud");
+    int left = 0;
     for (int i = 0; i < result.items.size(); ++i) {
         const IcItem &item = result.items.at(i);
         if (item.record.isEmpty())
             continue;
         if (item.gone) {
             failed += !remove(keyOf(item.record), log);
+            continue;
+        }
+        // The other way for a reminder is to be moved to a list the user does not want.
+        if (item.leftOut || (!item.isNote && !lists.allows(item.list))) {
+            leaveOut(keyOf(item.record), &left, log);
             continue;
         }
         NotebookId folder = m_service->defaultNotesNotebook().id();
@@ -388,5 +459,7 @@ int IcloudStore::apply(const IcResult &result, QString *log)
         }
         failed += !write(item, folder, log);
     }
+    if (left)
+        *log += leftOutLine(left);
     return failed;
 }

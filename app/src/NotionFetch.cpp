@@ -192,6 +192,85 @@ static bool sendEdit(Client *http, const NotionEdit &edit, NotionSent *sent)
     return true;
 }
 
+// Follows a page up to the top. *way: the ids of the pages and databases on it, the page first.
+// False if Notion gave no answer about one of them.
+class Tree
+{
+public:
+    Tree(Client *http, const QMap<QString, NotionPage> &pages, const QMap<QString, QString> &old, QMap<QString, QString> *nodes)
+        : m_http(http), m_pages(pages), m_old(old), m_nodes(nodes), m_asked(0) {}
+
+    bool follow(const NotionPage &page, QStringList *way, QString *title)
+    {
+        *way = QStringList(page.id);
+        *title = page.title;
+        QString ref = page.parent;
+        for (int depth = 0; depth < 40 && !ref.isEmpty(); ++depth) {
+            const QString id = ref.mid(2);
+            QString next, name;
+            if (ref.startsWith("p:") && m_pages.contains(id)) {
+                next = m_pages.value(id).parent;
+                name = m_pages.value(id).title;
+            } else {
+                if (!known(ref))
+                    return false;
+                const QString node = m_nodes->value(ref);
+                if (node == "-") // not shared, so what is below it is the top
+                    return true;
+                next = node.section('|', 0, 0);
+                name = node.section('|', 1);
+            }
+            if (ref.startsWith("p:") || ref.startsWith("d:")) {
+                *way << id;
+                *title = name;
+            }
+            ref = next;
+        }
+        return true;
+    }
+
+private:
+    bool known(const QString &ref)
+    {
+        if (m_nodes->contains(ref))
+            return true;
+        if (m_old.contains(ref)) {
+            m_nodes->insert(ref, m_old.value(ref));
+            return true;
+        }
+        if (m_failed.contains(ref) || !isId(ref.mid(2)) || !m_http->timeLeft() || m_asked >= kMaxAsked)
+            return false;
+        ++m_asked;
+        const char *path = ref.startsWith("d:") ? "/v1/databases/" : ref.startsWith("s:") ? "/v1/data_sources/"
+                         : ref.startsWith("b:") ? "/v1/blocks/" : "/v1/pages/";
+        QVariantMap reply;
+        QString error, title;
+        const int status = m_http->request("GET", path + ref.mid(2).toLatin1(), QByteArray(), &reply, &error);
+        if (status == 200) {
+            const QVariantList parts = reply.value("title").toList();
+            for (int i = 0; i < parts.size(); ++i)
+                title += parts.at(i).toMap().value("plain_text").toString();
+            if (ref.startsWith("p:"))
+                title = notionParsePage(reply).title;
+            title = title.simplified();
+            m_nodes->insert(ref, notionParent(reply) + "|" + (title.isEmpty() ? QString("Untitled") : title));
+        } else if (status == 400 || status == 403 || status == 404) {
+            m_nodes->insert(ref, "-");
+        } else {
+            m_failed.insert(ref);
+            return false;
+        }
+        return true;
+    }
+
+    static const int kMaxAsked = 60; // Notion allows three requests a second
+    Client *m_http;
+    const QMap<QString, NotionPage> &m_pages;
+    QMap<QString, QString> m_old, *m_nodes;
+    QSet<QString> m_failed;
+    int m_asked;
+};
+
 static NewNoteResult notSent(const NewNote &note, const char *why)
 {
     NewNoteResult out;
@@ -272,6 +351,7 @@ NotionResult notionFetch(const NotionJob &job)
     QList<NotionPage> changed;
     QList<NotionPage> unknown; // not on the phone yet
     QStringList top, others;
+    QMap<QString, NotionPage> pages;
     QString onlyTop, named;
     QString cursor;
     bool complete = false;
@@ -296,8 +376,10 @@ NotionResult notionFetch(const NotionJob &job)
             if (!isId(p.id) || result.seen.contains(p.id))
                 continue;
             result.seen.insert(p.id);
-            if (!p.trashed && !p.inDatabase) {
-                (p.topLevel ? top : others) << p.id + "|" + p.title;
+            if (!p.trashed)
+                pages.insert(p.id, p);
+            if (!p.trashed && !p.parent.startsWith("d:") && !p.parent.startsWith("s:")) {
+                (p.parent.isEmpty() ? top : others) << p.id + "|" + p.title;
                 if (p.title.compare("SyncBerry", Qt::CaseInsensitive) == 0)
                     named = p.id;
             }
@@ -319,6 +401,30 @@ NotionResult notionFetch(const NotionJob &job)
             break;
     }
 
+    if (job.listOnly || !job.choice.all()) {
+        Tree tree(&http, pages, job.refresh ? QMap<QString, QString>() : job.nodes, &result.nodes);
+        QSet<QString> out, roots;
+        for (QMap<QString, NotionPage>::const_iterator it = pages.constBegin(); it != pages.constEnd(); ++it) {
+            QStringList way;
+            QString title;
+            const bool certain = tree.follow(it.value(), &way, &title);
+            if (certain && !roots.contains(way.last())) {
+                roots.insert(way.last());
+                result.roots << way.last() + "|" + title;
+            }
+            if (!certain) { // nothing is brought or deleted on a guess
+                out.insert(it.key());
+                result.undecided += !job.known.contains(it.key());
+            } else if (!job.choice.allows(way)) {
+                out.insert(it.key());
+                if (job.known.contains(it.key()))
+                    result.leftOut << it.key();
+            }
+        }
+        for (int i = changed.size() - 1; i >= 0; --i)
+            if (out.contains(changed.at(i).id))
+                changed.removeAt(i);
+    }
     if (job.askOwner && http.timeLeft()) {
         QVariantMap me;
         QString ignored;
@@ -328,6 +434,8 @@ NotionResult notionFetch(const NotionJob &job)
             result.owner = "unknown";
     }
     result.parents = top + others;
+    if (job.listOnly)
+        return result;
     if (complete && top.size() == 1)
         onlyTop = top.first().section('|', 0, 0);
     QString parent = !job.parent.isEmpty() ? job.parent : named;

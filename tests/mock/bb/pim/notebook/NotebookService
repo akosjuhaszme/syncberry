@@ -96,6 +96,10 @@ public:
         books[n->m_id.id] = *n;
         return NotebookServiceResult::Success;
     }
+    NotebookServiceResult::Type deleteNotebook(const NotebookId &id)
+    {
+        return books.remove(id.id) ? NotebookServiceResult::Success : NotebookServiceResult::Fail;
+    }
     void updateNotebook(const Notebook &n) { books[n.m_id.id] = n; }
     NotebookEntry notebookEntry(const NotebookEntryId &id) const { return entries.value(id.id); }
     QList<NotebookEntry> notebookEntries(const NotebookEntryFilter &f) const

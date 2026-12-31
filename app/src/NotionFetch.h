@@ -4,6 +4,7 @@
 
 #include "NoteInbox.h"
 #include "NotionParse.h"
+#include "SyncChoice.h"
 
 #include <QByteArray>
 #include <QList>
@@ -38,8 +39,12 @@ struct NotionJob {
     QList<NewNote> fresh;         // written on the phone, to become new pages
     QString parent;               // id of the page they go under, may be empty
     bool askOwner;                // find out what kind of token it is
+    SyncChoice choice;
+    bool listOnly;                // only find out what there is to choose from
+    bool refresh;                 // ask again what the databases are in
+    QMap<QString, QString> nodes; // NotionResult::nodes of the last sync
     int budgetMs;                 // starts no further request after this time
-    NotionJob() : askOwner(false), budgetMs(0) {}
+    NotionJob() : askOwner(false), listOnly(false), refresh(false), budgetMs(0) {}
 };
 
 struct NotionResult {
@@ -49,6 +54,10 @@ struct NotionResult {
     QStringList trashed;        // known pages that are in Notion's trash
     QStringList unshared;       // known pages the connection cannot see any more
     QList<NewNoteResult> created;
+    QStringList roots;          // "<id>|<title>" of the top pages and databases, if they were looked at
+    QMap<QString, QString> nodes; // what is not a listed page: see NotionPage::parent -> "<its parent>|<title>"
+    QStringList leftOut;        // pages on the phone the user does not want there
+    int undecided;              // new pages whose top page is not known yet
     QStringList parents;        // "<id>|<title>" of the pages new ones could go under
     bool needsParent;           // there are new notes, but no page for them was chosen
     QString owner;              // "workspace" = an internal connection, sees only shared pages
@@ -57,7 +66,7 @@ struct NotionResult {
     QStringList unread;         // their titles, each with the reason
     QString error;              // the list of pages could not be read
     QString tlsInfo;
-    NotionResult() : needsParent(false), waiting(0), failed(0) {}
+    NotionResult() : undecided(0), needsParent(false), waiting(0), failed(0) {}
 };
 
 // Sends the edits, then reads the pages shared with a Notion connection. An edit of

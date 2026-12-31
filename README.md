@@ -30,6 +30,7 @@ Built, but not separately confirmed on the phone yet:
 - Due dates and tags edited on the phone
 - Notes edited on the phone changing the Notion page
 - Apple Reminders and Notes arriving from iCloud (nothing that exists in iCloud is changed)
+- Choosing which lists, pages and folders come to the phone, and whether new ones come by themselves
 - New notes for Notion and iCloud, written into the folders `New note → Notion` and `New note → iCloud`
 
 ## Setup
@@ -40,7 +41,7 @@ Built, but not separately confirmed on the phone yet:
 
 For Notion (optional, also works without TickTick):
 
-1. Create a [personal access token](https://developers.notion.com/guides/get-started/personal-access-tokens). It covers all your pages, new ones too, and expires after a year at most. Allow it to read content, to update content if notes edited on the phone should change the page in Notion, and to insert content if new notes should go there.
+1. At [app.notion.com/developers](https://app.notion.com/developers), under Personal access tokens, create a [new token](https://developers.notion.com/guides/get-started/personal-access-tokens) (free plans too, by the workspace owner). It covers all your pages, new ones too, and expires after a year at most. Allow it to read content, to update content if notes edited on the phone should change the page in Notion, and to insert content if new notes should go there.
 2. Or, if only some pages should ever be visible to the app, create an internal connection at [app.notion.com/developers/connections](https://app.notion.com/developers/connections) instead and share those pages with it: in its Content access tab, or in the page's ••• menu under Connections. Subpages are included.
 3. Enter the token in SyncBerry and start a sync.
 

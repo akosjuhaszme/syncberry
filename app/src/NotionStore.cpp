@@ -150,6 +150,10 @@ void NotionStore::fillJob(NotionJob *job, QString *log)
     m_inbox.makeFolder(log);
     job->fresh = m_inbox.take(log);
     job->parent = m_settings.value("notionParent").toString().section('|', 0, 0);
+    job->choice = SyncChoice::load("notion");
+    const QVariantMap nodes = m_settings.value("notionNodes").toMap();
+    for (QVariantMap::const_iterator it = nodes.constBegin(); it != nodes.constEnd(); ++it)
+        job->nodes.insert(it.key(), it.value().toString());
     const QStringList pages = keysOf("notionEntry");
     for (int i = 0; i < pages.size(); ++i) {
         const QVariantMap base = m_settings.value("notionBase/" + pages.at(i)).toMap();
@@ -198,6 +202,11 @@ void NotionStore::noteCreated(const NewNoteResult &made, QString *log)
     const NotebookEntry note = m_inbox.settle(made, notionNoteText(QString()).trimmed(), log);
     if (!made.remote.isEmpty())
         *log += QString("New page in Notion: %1\n").arg(made.note.title);
+    SyncChoice choice = SyncChoice::load("notion");
+    if (!made.remote.isEmpty() && !choice.all()) { // written here, so it is wanted here
+        choice.on.insert(made.remote);
+        choice.save("notion");
+    }
     if (!note.isValid())
         return;
     save(made.remote, note, QString()); // read the page next time
@@ -316,6 +325,28 @@ bool NotionStore::remove(const QString &pageId, QString *log)
     return true;
 }
 
+// Takes a page off the phone that the user does not want there. Notion keeps it.
+void NotionStore::leaveOut(const QString &pageId, int *count, QString *log)
+{
+    const QString key = "notionBase/" + pageId;
+    QVariantMap base = m_settings.value(key).toMap();
+    const NotebookEntry e = m_service->notebookEntry(
+        NotebookEntryId(m_settings.value("notionEntry/" + pageId).toString()));
+    if (isOurs(e, base)) {
+        if (contentHash(e) != base.value("hash").toString() || !e.attachments().isEmpty()) {
+            if (!base.value("leftOut").toBool())
+                *log += QString("No longer chosen, but changed on the phone, so it stays here: %1\n").arg(e.title());
+            base.insert("leftOut", true);
+            m_settings.setValue(key, base);
+            return;
+        }
+        if (m_service->deleteNotebookEntry(e.id()) != NotebookServiceResult::Success && m_service->notebookEntry(e.id()).isValid())
+            return; // next time
+        ++*count;
+    }
+    forget(pageId);
+}
+
 int NotionStore::apply(const NotionResult &result, QString *log)
 {
     int failed = 0;
@@ -327,6 +358,17 @@ int NotionStore::apply(const NotionResult &result, QString *log)
         failed += !write(result.changed.at(i), log);
     for (int i = 0; i < result.trashed.size(); ++i)
         failed += !remove(result.trashed.at(i), log);
+    int left = 0;
+    for (int i = 0; i < result.leftOut.size(); ++i)
+        leaveOut(result.leftOut.at(i), &left, log);
+    if (left)
+        *log += QString("%1 Notion notes taken off the phone, because their pages are not chosen. They stay in Notion.\n").arg(left);
+    if (!result.nodes.isEmpty()) {
+        QVariantMap nodes;
+        for (QMap<QString, QString>::const_iterator it = result.nodes.constBegin(); it != result.nodes.constEnd(); ++it)
+            nodes.insert(it.key(), it.value());
+        m_settings.setValue("notionNodes", nodes);
+    }
     const QStringList pages = keysOf("notionEntry");
     for (int i = 0; i < pages.size(); ++i) {
         const QString key = "notionBase/" + pages.at(i);

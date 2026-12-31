@@ -21,6 +21,7 @@
 #include <QSettings>
 #include <QString>
 #include <QStringList>
+#include <QVariant>
 
 // QML-facing controller: accounts, TickTick and Notion <-> Remember sync, iCloud -> Remember, log.
 class SyncController : public QObject
@@ -34,6 +35,9 @@ class SyncController : public QObject
     Q_PROPERTY(bool notionNeedsParent READ notionNeedsParent NOTIFY tokenChanged) // new notes wait for the choice
     // The token is an internal connection's, so only pages shared with it arrive.
     Q_PROPERTY(bool notionShared READ notionShared NOTIFY tokenChanged)
+    // A service was connected, but what to sync from it is not chosen yet.
+    Q_PROPERTY(bool mustChoose READ mustChoose NOTIFY tokenChanged)
+    Q_PROPERTY(QString listsMessage READ listsMessage NOTIFY tokenChanged) // what went wrong in loadLists()
     Q_PROPERTY(bool connected READ connected NOTIFY tokenChanged) // anything to sync with
     Q_PROPERTY(bool hasIcloud READ hasIcloud NOTIFY tokenChanged)
     // "" (not used), "code" (waiting for Apple's code), "ok" or "ended" (sign in again)
@@ -68,6 +72,14 @@ public:
     QString notionParent() const;
     bool notionNeedsParent() const;
     bool notionShared() const;
+    bool mustChoose() const;
+    QString listsMessage() const { return m_listsMessage; }
+    // What there is to choose from: [{kind, name, automatic, items: [{id, name, on}]}].
+    Q_INVOKABLE QVariantList choices() const;
+    // Asks the services for their lists; choices() is up to date when it is no longer busy.
+    Q_INVOKABLE void loadLists();
+    // chosen: the ids with a check mark, one per line. automatic: new ones too.
+    Q_INVOKABLE void saveChoice(const QString &kind, bool automatic, const QString &chosen);
     Q_INVOKABLE void setNotionParent(int index);
     bool hasIcloud() const { return icloud() == "ok"; }
     bool connected() const { return hasToken() || hasNotion() || hasIcloud(); }
@@ -138,6 +150,7 @@ private slots:
     void onNotionFetched();
     void onIcloudSignIn();
     void onIcloudFetched();
+    void onListsLoaded();
 
 private:
     void get(const QString &path, const char *slot);
@@ -149,6 +162,7 @@ private:
     void done(bool ok);
     bool step(const QString &name);
     void overtaken();
+    void updateLists(const QString &kind, QStringList lists);
     void checkMissing();
     void collectNewAndSend();
     void sendChanges();
@@ -172,6 +186,7 @@ private:
     bool m_tickTickOk;
     bool m_othersOk; // TickTick and Notion
     QString m_icloudMessage;
+    QString m_listsMessage;
     QString m_icloudPassword; // only during the sign-in
     QVariantMap m_icloudSignIn; // the unfinished session
     QSettings m_settings;

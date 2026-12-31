@@ -17,10 +17,10 @@ g++ $flags -Itests/mock tests/test_ticktick.cpp $src/TickTickParse.cpp $src/Tick
 g++ $flags tests/test_notion.cpp $src/NotionParse.cpp $src/NotionEdit.cpp $qt -o "$out/notion"
 "$out/notion"
 # shellcheck disable=SC2086
-g++ $flags -Itests/mock tests/test_icloudstore.cpp $src/IcloudStore.cpp $src/NoteInbox.cpp $src/TickTickParse.cpp $qt -o "$out/icloudstore"
+g++ $flags -Itests/mock tests/test_icloudstore.cpp $src/IcloudStore.cpp $src/NoteInbox.cpp $src/SyncChoice.cpp $src/TickTickParse.cpp $qt -o "$out/icloudstore"
 "$out/icloudstore"
 # shellcheck disable=SC2086
-g++ $flags -Itests/mock tests/test_newnotes.cpp $src/NoteInbox.cpp $src/NotionStore.cpp $src/NotionFetch.cpp $src/NotionParse.cpp \
+g++ $flags -Itests/mock tests/test_newnotes.cpp $src/NoteInbox.cpp $src/SyncChoice.cpp $src/NotionStore.cpp $src/NotionFetch.cpp $src/NotionParse.cpp \
     $src/NotionEdit.cpp $src/TickTickParse.cpp $qt -o "$out/newnotes"
 "$out/newnotes"
 # shellcheck disable=SC2086
@@ -34,6 +34,6 @@ if [ ! -e "$tls/library/bignum.c" ]; then
 fi
 make -s -j"$(nproc)" -C "$tls/library" CC=gcc CFLAGS="-O2 -fPIC" libmbedcrypto.a >/dev/null
 # shellcheck disable=SC2086
-g++ $flags -Itests/mock -I"$tls/include" tests/test_icloud.cpp $src/IcloudClient.cpp $src/IcloudParse.cpp $src/IcloudCrypto.cpp \
+g++ $flags -Itests/mock -I"$tls/include" tests/test_icloud.cpp $src/IcloudClient.cpp $src/SyncChoice.cpp $src/IcloudParse.cpp $src/IcloudCrypto.cpp \
     $src/TickTickParse.cpp $qt "$tls/library/libmbedcrypto.a" -lz -o "$out/icloud"
 "$out/icloud"

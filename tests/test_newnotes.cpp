@@ -20,7 +20,11 @@ static const char *kNew = "33333333-3333-3333-3333-333333333333";
 
 static const char *kText = "44444444-4444-4444-4444-444444444444";
 
+static const char *kBase = "55555555-5555-5555-5555-555555555555";
+
 static struct {
+    QByteArray otherIn;    // what kOther is in
+    int baseStatus, asked; // the database kBase
     bool internal;         // the token may not make top-level pages
     int status;            // the answer to a new page
     bool made;             // Notion has the new page
@@ -28,11 +32,12 @@ static struct {
     QList<QByteArray> posts;
 } notion;
 
+// parent: "workspace", or "<kind>\":\"<id>"
 static std::string pageJson(const char *id, const char *title, const char *parent)
 {
     const QByteArray now = QDateTime::currentDateTime().toUTC().toString("yyyy-MM-ddTHH:mm:ss.000Z").toLatin1();
     return (QByteArray("{\"object\":\"page\",\"id\":\"") + id + "\",\"created_time\":\"" + now
-            + "\",\"last_edited_time\":\"2026-12-30T10:00:00.000Z\",\"in_trash\":false,\"parent\":{\"type\":\"" + parent
+            + "\",\"last_edited_time\":\"2026-12-30T10:00:00.000Z\",\"in_trash\":false,\"parent\":{\"" + (qstrcmp(parent, "workspace") ? QByteArray(parent) : QByteArray("type\":\"workspace"))
             + "\"},\"properties\":{\"title\":{\"type\":\"title\",\"title\":[{\"plain_text\":\"" + title + "\"}]}}}").constData();
 }
 
@@ -47,12 +52,16 @@ TlsHttpResult tlsHttpRequest(const std::string &method, const std::string &, con
         CHECK(method == "POST");
         notion.posts << QByteArray(body.data(), int(body.size()));
         r.status = notion.internal && notion.posts.last().contains("workspace") ? 400 : notion.status;
-        r.body = r.status != 200 ? std::string("{}") : pageJson(notion.posts.last().contains("Shopping") ? kNew : kText, "Shopping", "page_id");
+        r.body = r.status != 200 ? std::string("{}") : pageJson(notion.posts.last().contains("Shopping") ? kNew : kText, "Shopping", "workspace");
         if (r.status == 200 && notion.posts.last().contains("Shopping"))
             notion.made = true;
     } else if (path == "/v1/search") {
-        r.body = "{\"results\":[" + pageJson(kHome, "Home", "workspace") + "," + pageJson(kOther, "Trip", "page_id")
-            + (notion.made ? "," + pageJson(kNew, "Shopping", "page_id") : std::string()) + "],\"has_more\":false}";
+        r.body = "{\"results\":[" + pageJson(kHome, "Home", "workspace") + "," + pageJson(kOther, "Trip", notion.otherIn.constData())
+            + (notion.made ? "," + pageJson(kNew, "Shopping", "workspace") : std::string()) + "],\"has_more\":false}";
+    } else if (path == std::string("/v1/databases/") + kBase) {
+        ++notion.asked;
+        r.status = notion.baseStatus;
+        r.body = notion.baseStatus == 200 ? "{\"object\":\"database\",\"title\":[{\"plain_text\":\"Work\"}],\"parent\":{\"type\":\"workspace\",\"workspace\":true}}" : "{}";
     } else if (path.find(kOther) != std::string::npos && notion.unreadable) {
         r.status = notion.unreadable;
         r.body = "{}";
@@ -73,6 +82,9 @@ struct Phone {
         notion.status = 200;
         notion.made = false;
         notion.internal = false;
+        notion.otherIn = QByteArray("page_id\":\"") + kHome;
+        notion.baseStatus = 200;
+        notion.asked = 0;
         notion.unreadable = 0;
         notion.posts.clear();
     }
@@ -213,6 +225,66 @@ static void testKept()
     CHECK(notion.posts.size() == 1 && q.in(q.inbox()).isEmpty() && q.count("Shopping") == 1);
 }
 
+static void choose(bool automatic, const char *on, const char *off)
+{
+    SyncChoice c;
+    c.automatic = automatic;
+    if (*on)
+        c.on.insert(on);
+    if (*off)
+        c.off.insert(off);
+    c.save("notion");
+}
+
+static void testChoice()
+{
+    // A row of a database called Work.
+    Phone p;
+    notion.otherIn = QByteArray("data_source_id\":\"66\",\"database_id\":\"") + kBase;
+    p.sync();
+    CHECK(p.count("Trip") == 1 && p.count("Home") == 1 && notion.asked == 0);
+    choose(true, "", kBase);
+    notion.baseStatus = 503; // no answer: nothing is deleted on a guess
+    p.sync();
+    CHECK(p.count("Trip") == 1 && p.last.leftOut.isEmpty());
+    notion.baseStatus = 200;
+    p.sync();
+    CHECK(p.count("Trip") == 0 && p.count("Home") == 1 && p.log.contains("1 Notion notes taken off"));
+    CHECK(p.last.roots.size() == 2 && p.last.roots.contains(QString(kBase) + "|Work"));
+    const int asked = notion.asked;
+    p.sync();
+    CHECK(p.count("Trip") == 0 && notion.asked == asked && p.log.isEmpty()); // remembered, and not "deleted here"
+    choose(true, "", "");
+    p.sync();
+    CHECK(p.count("Trip") == 1);
+
+    // Only what is chosen: subpages come along, and so does what is written here.
+    Phone q;
+    choose(false, kHome, "");
+    q.sync();
+    CHECK(q.count("Trip") == 1 && q.count("Home") == 1);
+    choose(false, "", kHome);
+    foreach (const NotebookEntry &e, q.remember.entries)
+        if (e.title() == "Trip")
+            q.remember.entries[e.id().toString()].m_attachments << 1;
+    q.sync();
+    CHECK(q.count("Trip") == 1 && q.count("Home") == 0 && q.log.contains("stays here: Trip"));
+    q.sync();
+    CHECK(q.log.isEmpty());
+    q.add("Shopping", "milk\nbread");
+    q.sync();
+    q.sync();
+    CHECK(notion.posts.size() == 1 && q.count("Shopping") == 1);
+
+    // Not shared: what is below it is the top.
+    Phone r;
+    notion.otherIn = QByteArray("database_id\":\"") + kBase;
+    notion.baseStatus = 404;
+    choose(false, kOther, "");
+    r.sync();
+    CHECK(r.count("Trip") == 1 && r.count("Home") == 0 && r.last.roots.contains(QString(kOther) + "|Trip"));
+}
+
 static void testUnread()
 {
     Phone p;
@@ -235,5 +307,6 @@ int main(int argc, char **argv)
     testLostAnswer();
     testKept();
     testUnread();
+    testChoice();
     return result("newnotes");
 }
