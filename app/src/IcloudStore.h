@@ -27,6 +27,8 @@ public:
     // Entries edited on the phone, which Apple does not get.
     int editedHere() const;
 
+    QString folderName() const { return m_inbox.folderName(); }
+
 private:
     bb::pim::notebook::NotebookEntry entryOf(const QString &key) const;
     bool isOurs(const bb::pim::notebook::NotebookEntry &entry, const QVariantMap &base) const;
@@ -36,6 +38,7 @@ private:
     void noteCreated(const NewNoteResult &made, QString *log);
     bool wants(const QVariantMap &base, const SyncChoice &lists) const;
     void bringNotes(QString *log);
+    void dropMark(const QString &key, bb::pim::notebook::NotebookEntry entry, QVariantMap base);
     void leaveOut(const QString &key, int *count, QString *log);
     void forget(const QString &key);
     bool followList(const IcItem &item, const bb::pim::notebook::NotebookId &folder, QString *log);

@@ -103,7 +103,7 @@ struct Phone {
     QString inbox() const
     {
         foreach (const Notebook &n, remember.books)
-            if (n.name() == "Notion" && n.domain() == NotebookDomain::Notes)
+            if (n.name().startsWith("Notion") && n.domain() == NotebookDomain::Notes)
                 return n.id().toString();
         return builtIn();
     }
@@ -129,7 +129,7 @@ struct Phone {
     {
         int n = 0;
         foreach (const NotebookEntry &e, in(inbox()))
-            n += !e.description().text().startsWith(QString::fromUtf8("\xE2\x80\x94 Notion"));
+            n += !linkedEntries().contains(e.id().toString());
         return n;
     }
     int count(const char *title) const
@@ -158,7 +158,7 @@ static void testSent()
     CHECK(notion.posts.size() == 2 && p.count("Shopping") == 1);
     foreach (const NotebookEntry &e, p.remember.entries)
         CHECK(e.parentNotebookId().toString() == p.inbox() && e.status() == NotebookEntryStatus::NotActionable && !e.description().text().contains("#")
-              && e.description().text().startsWith(QString::fromUtf8("\xE2\x80\x94 Notion")));
+              && !e.description().text().contains("Notion"));
 }
 
 // In the built-in folder only the tag sends a note.
@@ -387,6 +387,65 @@ static void testMoved(bool onlyTaskFolders)
     CHECK(p.in(p.builtIn()).size() == 2 && p.remember.entries.size() == 5 && p.log.isEmpty() && notion.posts.size() == 1);
 }
 
+static const char *kMark = "\xE2\x80\x94 Notion\n\n";
+
+// As 0.14.0 left it on the phone: the name was refused, the notes have a line that names Notion.
+static void testNameAndMark()
+{
+    Phone p;
+    p.remember.refusedName = "Notion";
+    p.sync();
+    CHECK(p.remember.notebook(NotebookId(p.inbox())).name() == "Notion Notes" && p.store.folderName() == "Notion Notes");
+    CHECK(p.log.contains("Notion: error 1") && p.in(p.inbox()).size() == 2);
+    foreach (const NotebookEntry &e, p.remember.entries) {
+        NotebookEntry &m = p.remember.entries[e.id().toString()];
+        m.m_description.setText(QString::fromUtf8(kMark) + e.description().text() + (e.title() == "Trip" ? " here" : ""));
+        m.m_parent = NotebookId(p.builtIn());
+    }
+    p.remember.books.remove(p.inbox());
+    QSettings().remove("inbox/notion");
+    QSettings().remove("inboxBrought/notion");
+    NotionJob job;
+    p.store.checkPhone(&p.log);
+    p.store.fillJob(&job, &p.log);
+    CHECK(p.in(p.inbox()).size() == 2 && p.in(p.builtIn()).isEmpty() && job.fresh.isEmpty());
+    CHECK(p.store.phoneEdits().size() == 1 && p.store.phoneEdits().first().title == "Trip");
+    foreach (const NotebookEntry &e, p.remember.entries) {
+        CHECK(!e.description().text().contains("Notion"));
+        p.remember.entries[e.id().toString()].m_description.setText(QString::fromUtf8(kMark) + e.description().text());
+    }
+    p.store.checkPhone(&p.log); // already in the folder
+    CHECK(p.store.phoneEdits().size() == 1 && p.remember.entries.size() == 2);
+    foreach (const NotebookEntry &e, p.remember.entries)
+        CHECK(!e.description().text().contains("Notion"));
+}
+
+// Without the line, other things must tell that a note is not a new one.
+static void testNotNew()
+{
+    Phone p;
+    p.sync();
+    QString trip, home;
+    foreach (const NotebookEntry &e, p.remember.entries)
+        (e.title() == "Trip" ? trip : home) = e.id().toString();
+    // Changed here, deleted there.
+    p.remember.entries[trip].m_description.setText("mine");
+    NotionResult gone;
+    gone.trashed << kOther;
+    p.store.apply(gone, &p.log);
+    CHECK(p.remember.entries.contains(trip) && !QSettings().contains("notionEntry/" + QString(kOther)));
+    // Killed after a note was added, before it was linked.
+    NoteInbox inbox(&p.remember, "notion", "Notion");
+    inbox.adding("Home", p.remember.entries[home].description().text());
+    QSettings().remove("notionEntry/" + QString(kHome));
+    QSettings().remove("notionBase/" + QString(kHome));
+    NotionJob job;
+    p.store.fillJob(&job, &p.log);
+    CHECK(job.fresh.isEmpty() && p.count("Home") == 0 && p.count("Trip") == 1);
+    p.sync();
+    CHECK(p.count("Home") == 1 && notion.posts.isEmpty());
+}
+
 static void testUnread()
 {
     Phone p;
@@ -409,6 +468,8 @@ int main(int argc, char **argv)
     testRefused();
     testLostAnswer();
     testKept();
+    testNameAndMark();
+    testNotNew();
     testMoved(false);
     testMoved(true);
     testUnread();

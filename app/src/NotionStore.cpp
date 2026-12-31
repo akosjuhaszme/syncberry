@@ -65,21 +65,26 @@ void NotionStore::forget(const QString &pageId)
     m_settings.remove("notionBase/" + pageId);
 }
 
-// Up to 0.7.0 the line that names Notion was the last one.
-void NotionStore::moveMark(const QString &pageId, NotebookEntry entry, const QVariantMap &base)
+// Notes in a folder called Notion need no line that names it. They had one up to 0.14.0, up to
+// 0.7.0 as the last one. The hash leaves that line out, so an edit made here is still seen.
+void NotionStore::dropMark(const QString &pageId, NotebookEntry entry, const QVariantMap &base)
 {
-    const QString text = rememberPlainText(entry);
-    const QString hash = base.value("hash").toString();
-    if ((oldHash(entry) != hash && contentHash(entry) != hash) // edited on the phone, moved after it was sent
-            || text.startsWith(notionNoteText(QString()).trimmed()) || notionPageText(text) == text)
+    const QString text = rememberPlainText(entry), bare = notionPageText(text);
+    if (!m_inbox.ownFolder() || bare == text)
         return;
+    const bool old = oldHash(entry) == base.value("hash").toString();
     NotebookEntryDescription d;
-    d.setText(notionNoteText(notionPageText(text).trimmed()));
+    d.setText(bare.trimmed());
     entry.setDescription(d);
-    if (m_service->updateNotebookEntry(entry, entry.parentNotebookId()) != NotebookServiceResult::Success)
+    if (m_service->updateNotebookEntry(entry, entry.parentNotebookId()) != NotebookServiceResult::Success || !old)
         return;
     const NotebookEntry written = m_service->notebookEntry(entry.id());
     save(pageId, written.isValid() ? written : entry, base.value("edited").toString());
+}
+
+QString NotionStore::noteText(const QString &pageText) const
+{
+    return m_inbox.ownFolder() ? pageText.trimmed() : notionNoteText(pageText);
 }
 
 bool NotionStore::hasTitle(const QString &title) const
@@ -100,7 +105,7 @@ void NotionStore::checkPhone(QString *log)
         const NotebookEntry e = m_service->notebookEntry(
             NotebookEntryId(m_settings.value("notionEntry/" + pages.at(i)).toString()));
         if (isOurs(e, base)) {
-            moveMark(pages.at(i), e, base);
+            dropMark(pages.at(i), e, base);
             continue;
         }
         m_settings.remove("notionEntry/" + pages.at(i));
@@ -158,7 +163,7 @@ void NotionStore::bringNotes(QString *log)
         const NotebookEntry old = m_service->notebookEntry(NotebookEntryId(m_settings.value(entryKey).toString()));
         if (!isOurs(old, base) || !old.attachments().isEmpty() || !m_inbox.mustMove(old))
             continue;
-        const NotebookEntry copy = m_inbox.bring(old);
+        const NotebookEntry copy = m_inbox.bring(old, m_inbox.ownFolder() ? notionPageText(rememberPlainText(old)).trimmed() : rememberPlainText(old));
         if (!copy.isValid()) {
             *log += QString("Could not be moved to the notes: %1\n").arg(old.title());
             all = false;
@@ -168,6 +173,7 @@ void NotionStore::bringNotes(QString *log)
         moved.insert("created", ttFormatDate(copy.creationDateTime()));
         m_settings.setValue(baseKey, moved);
         m_settings.setValue(entryKey, copy.id().toString());
+        m_inbox.added();
         m_settings.sync(); // the link must be safe before the old one is gone
         if (m_service->deleteNotebookEntry(old.id()) != NotebookServiceResult::Success && m_service->notebookEntry(old.id()).isValid()) {
             m_settings.setValue(baseKey, base);
@@ -239,7 +245,7 @@ QList<NotionEdit> NotionStore::phoneEdits() const
 
 void NotionStore::noteCreated(const NewNoteResult &made, QString *log)
 {
-    const NotebookEntry note = m_inbox.settle(made, notionNoteText(QString()).trimmed(), log);
+    const NotebookEntry note = m_inbox.settle(made, noteText(QString()).trimmed(), log);
     if (!made.remote.isEmpty())
         *log += QString("New page in Notion: %1\n").arg(made.note.title);
     SyncChoice choice = SyncChoice::load("notion");
@@ -281,7 +287,7 @@ bool NotionStore::write(const NotionPage &page, QString *log)
     NotebookEntry entry = m_service->notebookEntry(
         NotebookEntryId(m_settings.value("notionEntry/" + page.id).toString()));
     const bool exists = isOurs(entry, base);
-    const QString text = notionNoteText(page.text);
+    const QString text = noteText(page.text);
 
     // Notion only tells the minute of an edit, so one that is just a moment old
     // may be followed by another with the same time: read the page again next time.
@@ -333,6 +339,7 @@ bool NotionStore::write(const NotionPage &page, QString *log)
         entry.setTitle(page.title);
         entry.setDescription(d);
         entry.setStatus(NotebookEntryStatus::NotActionable);
+        m_inbox.adding(page.title, text);
         r = m_service->addNotebookEntry(&entry, m_inbox.folder());
     }
     if (r != NotebookServiceResult::Success) {
@@ -341,6 +348,7 @@ bool NotionStore::write(const NotionPage &page, QString *log)
     }
     const NotebookEntry written = m_service->notebookEntry(entry.id());
     save(page.id, written.isValid() ? written : entry, edited);
+    m_inbox.added();
     return true;
 }
 
@@ -352,6 +360,7 @@ bool NotionStore::remove(const QString &pageId, QString *log)
     if (isOurs(e, base)) {
         if (contentHash(e) != base.value("hash").toString() || !e.attachments().isEmpty()) {
             *log += QString("Deleted in Notion but changed on the phone, so it stays here: %1\n").arg(e.title());
+            m_inbox.keep(e);
         } else {
             const NotebookServiceResult::Type r = m_service->deleteNotebookEntry(e.id());
             if (r != NotebookServiceResult::Success && m_service->notebookEntry(e.id()).isValid()) {

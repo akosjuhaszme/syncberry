@@ -194,9 +194,13 @@ NavigationPane {
                 }
                 Label {
                     visible: sync.hasNotion || (sync.hasIcloud && sync.icloudNotes)
-                    text: (sync.hasNotion ? qsTr("Your Notion notes are in Remember under Notes, in the folder \"Notion\". What you add there goes to Notion with the next sync.") : "")
+                    text: (!sync.hasNotion ? ""
+                           : sync.notionFolder != "" ? qsTr("Your Notion notes are in Remember under Notes, in the folder \"%1\". What you add there goes to Notion with the next sync.").arg(sync.notionFolder)
+                           : qsTr("Your Notion notes come to Remember under Notes. To send a new one there, write #notion in it."))
                         + (sync.hasNotion && sync.hasIcloud && sync.icloudNotes ? "\n" : "")
-                        + (sync.hasIcloud && sync.icloudNotes ? qsTr("Your Apple notes are under Notes in the folder \"iCloud Notes\". What you add there goes to iCloud with the next sync.") : "")
+                        + (!(sync.hasIcloud && sync.icloudNotes) ? ""
+                           : sync.icloudFolder != "" ? qsTr("Your Apple notes are under Notes in the folder \"%1\". What you add there goes to iCloud with the next sync.").arg(sync.icloudFolder)
+                           : qsTr("Your Apple notes come to Remember under Notes. To send a new one to iCloud, write #icloud in it."))
                     multiline: true
                 }
                 Label {

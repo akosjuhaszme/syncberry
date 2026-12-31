@@ -47,24 +47,35 @@ public:
         : m_service(service), m_kind(kind), m_name(name) {}
 
     void makeFolder(QString *log);
+    // Name of the folder, empty if the service has none of its own.
+    QString folderName() const;
+    // A note there needs no line that says where it is from. In the built-in folder it does.
+    bool ownFolder() const;
     // Where notes go: the built-in notes folder if there is no other.
     bb::pim::notebook::NotebookId folder() const;
+    // Around adding a note that came from the service, until it is linked. If the program is
+    // killed in between, the note is taken for one of the user's and sent back as a new one.
+    void adding(const QString &title, const QString &text);
+    void added();
+    // The service no longer has this note, but the phone does. It is not a new one.
+    void keep(const bb::pim::notebook::NotebookEntry &note);
+
     // What is waiting. Call right before the notes are sent: they count as sent from now on.
     QList<NewNote> take(QString *log);
-    // Marks a sent entry with this first line. The result is invalid if it was not sent, or
+    // Takes the tag off a sent entry and gives it this first line, if any. The result is invalid if it was not sent, or
     // could not be marked; the note then arrives from the service like any other.
     bb::pim::notebook::NotebookEntry settle(const NewNoteResult &result, const QString &mark, QString *log);
 
     // Moving notes to the folder: bring() each linked one that mustMove(), link the copy, delete
     // the old one, then emptyOld() for what is not linked.
     bool mustMove(const bb::pim::notebook::NotebookEntry &note) const;
-    bb::pim::notebook::NotebookEntry bring(const bb::pim::notebook::NotebookEntry &note);
+    bb::pim::notebook::NotebookEntry bring(const bb::pim::notebook::NotebookEntry &note, const QString &text);
     void emptyOld(QString *log);
     void brought(); // from now on the user may move notes elsewhere
 
 private:
     QString stateKey(const QString &entry) const;
-    bool ownFolder() const;
+    void removeHalfAdded();
     bb::pim::notebook::NotebookEntry copyTo(const bb::pim::notebook::NotebookEntry &note, const QString &text,
                                             const bb::pim::notebook::NotebookId &folder);
     NewNote read(const bb::pim::notebook::NotebookEntry &entry, bool *tagged = 0) const;
