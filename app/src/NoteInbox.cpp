@@ -310,10 +310,10 @@ void NoteInbox::emptyOld(QString *log)
     removeEmptyFolder(m_service, key);
     if (!m_settings.contains(key)) {
         m_settings.remove(told);
-        *log += QString("The empty task folder %1 was removed.\n").arg(name);
+        *log += QString("The empty task folder \"%1\" was removed.\n").arg(name);
     } else if (files > 0 && m_settings.value(told).toInt() != files) {
         m_settings.setValue(told, files);
-        *log += QString("%1 entries with attachments stay in the task folder %2, because only you can move them.\n").arg(files).arg(name);
+        *log += QString("%1 entries with attachments stay in the task folder \"%2\", because only you can move them.\n").arg(files).arg(name);
     }
     m_settings.sync();
 }

@@ -37,3 +37,7 @@ make -s -j"$(nproc)" -C "$tls/library" CC=gcc CFLAGS="-O2 -fPIC" libmbedcrypto.a
 g++ $flags -Itests/mock -I"$tls/include" tests/test_icloud.cpp $src/IcloudClient.cpp $src/SyncChoice.cpp $src/IcloudParse.cpp $src/IcloudCrypto.cpp \
     $src/TickTickParse.cpp $qt "$tls/library/libmbedcrypto.a" -lz -o "$out/icloud"
 "$out/icloud"
+
+# What a feedback e-mail hides from the log
+g++ -std=c++11 -Wall -Wextra -Werror -Wno-format-extra-args tests/test_logscrub.cpp app/src/LogScrub.cpp -o "$out/logscrub"
+"$out/logscrub"

@@ -82,7 +82,11 @@ NavigationPane {
     Menu.definition: MenuDefinition {
         helpAction: HelpActionItem {
             title: qsTr("About")
-            onTriggered: nav.push(aboutPageDefinition.createObject())
+            onTriggered: {
+                var about = aboutPageDefinition.createObject();
+                about.navPane = nav;
+                nav.push(about);
+            }
         }
         settingsAction: SettingsActionItem {
             title: qsTr("Settings")
