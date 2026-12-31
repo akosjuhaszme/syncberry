@@ -33,9 +33,9 @@ struct NewNoteResult {
 // Ids of all entries that belong to a task, page or record of one of the services.
 QSet<QString> linkedEntries();
 
-// A folder in Remember whose entries become new notes of one service. Remember lets
-// only its built-in notes folder hold notes, so an entry here is a task until it was
-// sent; then a note in the built-in folder takes its place.
+// The folder in Remember with the notes of one service. What the user adds there becomes a
+// new note of the service. Remember lets only its built-in notes folder hold real notes, so
+// here they look like tasks without a date; ticking one off changes nothing at the service.
 class NoteInbox
 {
 public:
@@ -46,9 +46,16 @@ public:
     void makeFolder(QString *log);
     // What is waiting. Call right before the notes are sent: they count as sent from now on.
     QList<NewNote> take(QString *log);
-    // Replaces a sent entry by a note with this text in front. The note is invalid if it was
-    // not sent, or if it could not be written; it then arrives like any other note.
+    // Marks a sent entry with this first line. The result is invalid if it was not sent, or
+    // could not be marked; the note then arrives from the service like any other.
     bb::pim::notebook::NotebookEntry settle(const NewNoteResult &result, const QString &mark, QString *log);
+    // Where notes go: the built-in notes folder if there is no other.
+    bb::pim::notebook::NotebookId folder() const;
+    // Up to 0.11.0 the notes were in the built-in folder. They are brought here once: bring()
+    // each, link the copy, delete the old one, and brought() when all are done.
+    bool mustBring() const;
+    bb::pim::notebook::NotebookEntry bring(const bb::pim::notebook::NotebookEntry &note);
+    void brought();
 
 private:
     QString stateKey(const QString &entry) const;

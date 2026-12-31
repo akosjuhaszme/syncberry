@@ -102,7 +102,7 @@ struct Phone {
     QString inbox() const
     {
         foreach (const Notebook &n, remember.books)
-            if (n.name() == QString::fromUtf8("New note \xE2\x86\x92 Notion"))
+            if (n.name() == "Notion")
                 return n.id().toString();
         return QString();
     }
@@ -122,6 +122,13 @@ struct Phone {
         f.setParentNotebookId(NotebookId(folder));
         return remember.notebookEntries(f);
     }
+    int waiting() const // not sent yet
+    {
+        int n = 0;
+        foreach (const NotebookEntry &e, in(inbox()))
+            n += !e.description().text().startsWith(QString::fromUtf8("\xE2\x80\x94 Notion"));
+        return n;
+    }
     int count(const char *title) const
     {
         int n = 0;
@@ -140,14 +147,14 @@ static void testSent()
     p.add("Shopping", "milk\nbread");
     p.add("", "Only a text\nmore");
     p.sync();
-    CHECK(notion.posts.size() == 2 && p.in(p.inbox()).isEmpty());
+    CHECK(notion.posts.size() == 2 && p.waiting() == 0);
     const QByteArray sent = notion.posts.at(0) + notion.posts.at(1);
     CHECK(sent.contains("workspace") && sent.contains("Shopping") && sent.contains("milk") && sent.contains("Only a text"));
     p.sync();
     p.sync();
     CHECK(notion.posts.size() == 2 && p.count("Shopping") == 1);
     foreach (const NotebookEntry &e, p.remember.entries)
-        CHECK(e.parentNotebookId().toString() == "2" && e.description().text().startsWith(QString::fromUtf8("\xE2\x80\x94 Notion")));
+        CHECK(e.parentNotebookId().toString() == p.inbox() && e.description().text().startsWith(QString::fromUtf8("\xE2\x80\x94 Notion")));
 }
 
 static void testWhere()
@@ -159,7 +166,7 @@ static void testWhere()
     p.add("Second", "x");
     p.sync(); // the only top-level page takes them
     CHECK(notion.posts.size() == 3 && notion.posts.at(0).contains("workspace"));
-    CHECK(notion.posts.at(1).contains(kHome) && notion.posts.at(2).contains(kHome) && p.in(p.inbox()).isEmpty());
+    CHECK(notion.posts.at(1).contains(kHome) && notion.posts.at(2).contains(kHome) && p.waiting() == 0);
 
     Phone q;
     q.sync();
@@ -177,15 +184,15 @@ static void testRefused()
     notion.status = 403; // may be allowed later
     QSettings().setValue("notionParent", QString(kHome) + "|Home");
     p.sync();
-    CHECK(notion.posts.size() == 1 && p.log.contains("Insert") && p.in(p.inbox()).size() == 1);
+    CHECK(notion.posts.size() == 1 && p.log.contains("Insert") && p.waiting() == 1);
     notion.status = 400; // never this text
     p.sync();
     p.sync();
-    CHECK(notion.posts.size() == 2 && p.in(p.inbox()).size() == 1);
+    CHECK(notion.posts.size() == 2 && p.waiting() == 1);
     p.remember.entries[id].m_description.setText("oat milk");
     notion.status = 200;
     p.sync();
-    CHECK(notion.posts.size() == 3 && p.in(p.inbox()).isEmpty() && p.count("Shopping") == 1);
+    CHECK(notion.posts.size() == 3 && p.waiting() == 0 && p.count("Shopping") == 1);
 }
 
 static void testLostAnswer()
@@ -195,10 +202,10 @@ static void testLostAnswer()
     p.add("Shopping", "milk\nbread");
     notion.status = 502;
     p.sync();
-    CHECK(notion.posts.size() == 1 && p.in(p.inbox()).size() == 1); // not repeated by itself
+    CHECK(notion.posts.size() == 1 && p.waiting() == 1); // not repeated by itself
     notion.made = true; // it did arrive
     p.sync();
-    CHECK(notion.posts.size() == 1 && p.in(p.inbox()).isEmpty() && p.count("Shopping") == 1);
+    CHECK(notion.posts.size() == 1 && p.waiting() == 0 && p.count("Shopping") == 1);
 }
 
 static void testKept()
@@ -210,7 +217,7 @@ static void testKept()
     const QString done = p.add("Done", "x");
     p.remember.entries[done].m_status = NotebookEntryStatus::Completed;
     p.sync();
-    CHECK(notion.posts.isEmpty() && p.log.contains("attachment") && p.in(p.inbox()).size() == 2);
+    CHECK(notion.posts.isEmpty() && p.log.contains("attachment") && p.waiting() == 2);
     p.sync();
     CHECK(p.log.isEmpty());
 
@@ -222,7 +229,7 @@ static void testKept()
     q.sync();
     q.remember.refuseAdds = false;
     q.sync();
-    CHECK(notion.posts.size() == 1 && q.in(q.inbox()).isEmpty() && q.count("Shopping") == 1);
+    CHECK(notion.posts.size() == 1 && q.waiting() == 0 && q.count("Shopping") == 1);
 }
 
 static void choose(bool automatic, const char *on, const char *off)
@@ -285,6 +292,28 @@ static void testChoice()
     CHECK(r.count("Trip") == 1 && r.count("Home") == 0 && r.last.roots.contains(QString(kOther) + "|Trip"));
 }
 
+// Notes written up to 0.11.0 are in the built-in folder.
+static void testBrought()
+{
+    Phone p;
+    p.sync();
+    QSettings().remove("inboxBrought/notion");
+    QSettings().remove("inboxNamed/notion");
+    p.remember.books[p.inbox()].m_name = "New note -> Notion";
+    foreach (const NotebookEntry &e, p.remember.entries) {
+        p.remember.entries[e.id().toString()].m_parent = p.remember.defaultNotesNotebook().id();
+        if (e.title() == "Trip") // edited, not sent yet
+            p.remember.entries[e.id().toString()].m_description.setText(e.description().text() + " here");
+    }
+    p.sync();
+    CHECK(p.remember.entries.size() == 2 && p.in(p.inbox()).size() == 2 && p.log.contains("2 Notion notes moved"));
+    CHECK(p.store.phoneEdits().size() == 1 && p.store.phoneEdits().first().title == "Trip" && notion.posts.isEmpty());
+    // The user's own move is kept from then on.
+    p.remember.entries.first().m_parent = p.remember.defaultNotesNotebook().id();
+    p.sync();
+    CHECK(p.in(p.inbox()).size() == 1 && p.remember.entries.size() == 2 && p.log.isEmpty());
+}
+
 static void testUnread()
 {
     Phone p;
@@ -306,6 +335,7 @@ int main(int argc, char **argv)
     testRefused();
     testLostAnswer();
     testKept();
+    testBrought();
     testUnread();
     testChoice();
     return result("newnotes");

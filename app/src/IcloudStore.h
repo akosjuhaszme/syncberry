@@ -9,8 +9,8 @@
 #include <bb/pim/notebook/NotebookService>
 
 // Shows Apple reminders and notes in Remember: each reminder list in a folder
-// "iCloud: <list>", notes in the built-in notes folder. Only new notes from the folder
-// "New note → iCloud" reach Apple, nothing else done on the phone does.
+// "iCloud: <list>", notes in the folder "iCloud Notes". Only new notes
+// added there reach Apple, nothing else done on the phone does.
 class IcloudStore
 {
 public:
@@ -35,6 +35,7 @@ private:
     bool remove(const QString &key, QString *log);
     void noteCreated(const NewNoteResult &made, QString *log);
     bool wants(const QVariantMap &base, const SyncChoice &lists) const;
+    void bringNotes(QString *log);
     void leaveOut(const QString &key, int *count, QString *log);
     void forget(const QString &key);
     bool followList(const IcItem &item, const bb::pim::notebook::NotebookId &folder, QString *log);
