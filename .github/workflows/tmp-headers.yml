@@ -10,11 +10,8 @@ jobs:
     container: ghcr.io/xiazy/blackberry10-toolchain@sha256:60ce49510a37ed92368cca010bbaabf97b12d209b9fab179e8491b266bb2578f
     steps:
       - run: |
-          d=$(find / -type d -path '*bb/pim/notebook' -not -path '/proc/*' 2>/dev/null | head -1); echo "DIR $d"; ls $d
-          for f in Notebook NotebookService NotebookId NotebookEntry NotebookEntryStatus NotebookEntryFilter NotebookViewProperties; do for x in $d/$f.hpp $d/$f.h; do [ -e $x ] && echo "#### $x" && grep -v '^ *\*\|^ */\*\*\|^$' $x; done; done
-          grep -rn -i "status.*default\|default.*all\|all entries\|task folder\|actionable" $d | head -40
-          for l in $(find / -name 'libbbpim.so*' -not -path '/proc/*' 2>/dev/null); do echo "LIB $l"; ls -lL $l; done
-          l=$(find / -name 'libbbpim.so*' -not -path '/proc/*' 2>/dev/null | head -1)
-          strings -n 3 $l > /tmp/s || python3 -c "import re,sys;open('/tmp/s','w').write('\n'.join(m.decode() for m in re.findall(rb'[ -~]{3,}',open('$l','rb').read())))"
-          echo "#### mangled"; grep -i 'pim8notebook' /tmp/s | grep -v 'NotebookEntry[A-Z]*[a-z]*[0-9]' | sort -u | head -300
-          echo "#### plain"; grep -i 'notebook\|focalpoint\|folder\|actionable\|readonly' /tmp/s | grep -v '^_Z' | sort -u | head -300
+          d=/opt/bb10-sdk/target/qnx6/usr/include/bb/pim/notebook
+          cat $d/NotebookDomain.hpp $d/Notebook.hpp $d/NotebookConstraint.hpp $d/NotebookFilter.hpp
+          cat $d/NotebookEntryFilter.hpp | grep -n -i -B8 -A8 status
+          grep -n -i -B14 'addNotebook(\|updateNotebook(\|default.*Notebook() const\|updateNotebookEntry(\|allowedParent\|deleteNotebook(' $d/NotebookService.hpp
+          grep -rn "class BB_PIM.*Recurrence\|since\|10\.2\|10\.3" $d | head -20
