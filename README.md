@@ -24,7 +24,7 @@ Confirmed on the phone:
 - Tasks deleted in TickTick disappear from the phone. Many deletions at once need your approval first.
 - Notion pages arrive under Notes in Remember, in the folder `Notion`.
 
-**Where things are:** the first page shows how the last sync went and what waits for your approval. Accounts, *Choose what to sync*, the Notion page for new notes and the background sync are in Settings (swipe down from the top of the screen).
+**Where things are:** the first page shows how the last sync went and what waits for your approval. Accounts, *Choose what to sync*, where new Notion notes go and the background sync are in Settings (swipe down from the top of the screen).
 
 Built, but not separately confirmed on the phone yet:
 

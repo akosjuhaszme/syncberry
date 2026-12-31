@@ -247,13 +247,8 @@ private:
         QString error, title;
         const int status = m_http->request("GET", path + ref.mid(2).toLatin1(), QByteArray(), &reply, &error);
         if (status == 200) {
-            const QVariantList parts = reply.value("title").toList();
-            for (int i = 0; i < parts.size(); ++i)
-                title += parts.at(i).toMap().value("plain_text").toString();
-            if (ref.startsWith("p:"))
-                title = notionParsePage(reply).title;
-            title = title.simplified();
-            m_nodes->insert(ref, notionParent(reply) + "|" + (title.isEmpty() ? QString("Untitled") : title));
+            title = ref.startsWith("p:") ? notionParsePage(reply).title : notionTitle(reply);
+            m_nodes->insert(ref, notionParent(reply) + "|" + title);
         } else if (status == 400 || status == 403 || status == 404) {
             m_nodes->insert(ref, "-");
         } else {
@@ -271,6 +266,72 @@ private:
     int m_asked;
 };
 
+static const char *kTop = "top";
+
+struct Database {
+    QString source, title;
+    bool top;
+};
+
+// The databases, also those without a page. False if the list is not complete.
+static bool listDatabases(Client *http, const QMap<QString, QString> &old, QMap<QString, QString> *nodes, QList<Database> *out)
+{
+    QString cursor;
+    for (int n = 0; n < 3 && http->timeLeft(); ++n) {
+        QByteArray query = "{\"filter\":{\"property\":\"object\",\"value\":\"data_source\"},\"page_size\":100";
+        if (!cursor.isEmpty())
+            query += ",\"start_cursor\":\"" + cursor.toLatin1() + "\"";
+        QVariantMap reply;
+        QString ignored;
+        if (http->request("POST", "/v1/search", query + "}", &reply, &ignored) != 200)
+            return false;
+        const QVariantList list = reply.value("results").toList();
+        for (int i = 0; i < list.size(); ++i) {
+            const QVariantMap m = list.at(i).toMap();
+            Database d;
+            d.source = m.value("id").toString();
+            if (m.value("object").toString() != QLatin1String("data_source") || !isId(d.source) || m.value("in_trash").toBool())
+                continue;
+            d.title = notionTitle(m);
+            d.top = m.value("database_parent").toMap().value("type").toString() == QLatin1String("workspace");
+            // Notion shows the name of the database, its data source may have another one.
+            const QString ref = notionParent(m);
+            if (d.top && ref.startsWith("d:") && isId(ref.mid(2))) {
+                QString node = nodes->value(ref, old.value(ref));
+                QVariantMap base;
+                if ((node.isEmpty() || node == "-") && http->timeLeft()
+                        && http->request("GET", "/v1/databases/" + ref.mid(2).toLatin1(), QByteArray(), &base, &ignored) == 200)
+                    node = notionParent(base) + "|" + notionTitle(base);
+                if (!node.isEmpty() && node != "-") {
+                    nodes->insert(ref, node);
+                    d.title = node.section('|', 1);
+                }
+            }
+            *out << d;
+        }
+        cursor = reply.value("next_cursor").toString();
+        if (!reply.value("has_more").toBool())
+            return reply.value("request_status").toMap().value("type").toString() != QLatin1String("incomplete");
+        if (!isId(cursor))
+            break;
+    }
+    return false;
+}
+
+// Notion does not tell whether something is in the private section or in a shared one.
+static bool onlyOnePerson(Client *http)
+{
+    QVariantMap reply;
+    QString ignored;
+    if (!http->timeLeft() || http->request("GET", "/v1/users?page_size=100", QByteArray(), &reply, &ignored) != 200)
+        return false;
+    int people = 0;
+    const QVariantList list = reply.value("results").toList();
+    for (int i = 0; i < list.size(); ++i)
+        people += list.at(i).toMap().value("type").toString() == QLatin1String("person");
+    return people == 1 && !reply.value("has_more").toBool();
+}
+
 static NewNoteResult notSent(const NewNote &note, const char *why)
 {
     NewNoteResult out;
@@ -280,10 +341,10 @@ static NewNoteResult notSent(const NewNote &note, const char *why)
     return out;
 }
 
-// Makes the page for a new note. parent: empty for the top level of the private section,
-// which only a personal access token may do.
+// Makes the page for a new note. place: see NotionResult::places; only a personal
+// access token may write to the top level.
 // pages: the ones Notion just listed.
-static NewNoteResult createPage(Client *http, const NewNote &note, const QString &parent, const QList<NotionPage> &pages)
+static NewNoteResult createPage(Client *http, const NewNote &note, const QString &place, const QList<NotionPage> &pages)
 {
     NewNoteResult out;
     out.note = note;
@@ -296,12 +357,13 @@ static NewNoteResult createPage(Client *http, const NewNote &note, const QString
         }
     }
     QVariantMap under, content, part, property, properties, body, reply;
-    if (parent.isEmpty()) {
+    if (place == kTop) {
         under.insert("type", "workspace");
         under.insert("workspace", true);
     } else {
-        under.insert("type", "page_id");
-        under.insert("page_id", parent);
+        const char *kind = place.startsWith("s:") ? "data_source_id" : "page_id";
+        under.insert("type", kind);
+        under.insert(kind, place.mid(2));
     }
     content.insert("content", note.title);
     part.insert("text", content);
@@ -320,7 +382,7 @@ static NewNoteResult createPage(Client *http, const NewNote &note, const QString
         out.problem = "Notion's answer names no page";
     }
     if (status == 404)
-        out.problem = "the page chosen for new notes is not shared with the connection";
+        out.problem = "the place for new notes is gone or not shared with the connection, choose another one in Settings";
     out.status = status;
     out.unclear = status == 0 || status == 200 || status >= 500;
     out.keepTrying = status != 400;
@@ -379,9 +441,9 @@ NotionResult notionFetch(const NotionJob &job)
             if (!p.trashed)
                 pages.insert(p.id, p);
             if (!p.trashed && !p.parent.startsWith("d:") && !p.parent.startsWith("s:")) {
-                (p.parent.isEmpty() ? top : others) << p.id + "|" + p.title;
+                (p.parent.isEmpty() ? top : others) << "p:" + p.id + "|" + p.title;
                 if (p.title.compare("SyncBerry", Qt::CaseInsensitive) == 0)
-                    named = p.id;
+                    named = "p:" + p.id;
             }
             if (!p.trashed && !job.known.contains(p.id) && !job.skip.contains(p.id))
                 unknown << p;
@@ -433,27 +495,54 @@ NotionResult notionFetch(const NotionJob &job)
         if (result.owner.isEmpty())
             result.owner = "unknown";
     }
-    result.parents = top + others;
     if (job.listOnly)
         return result;
     if (complete && top.size() == 1)
         onlyTop = top.first().section('|', 0, 0);
-    QString parent = !job.parent.isEmpty() ? job.parent : named;
-    bool topLevel = !isId(parent);
+    QString place = !job.parent.isEmpty() ? job.parent : named;
+    bool guessed = false;
+    if (job.findPlace || (place.isEmpty() && !job.fresh.isEmpty())) {
+        QList<Database> bases;
+        const bool all = listDatabases(&http, job.nodes, &result.nodes, &bases) && complete;
+        QStringList inner, notes;
+        for (int i = 0; i < bases.size(); ++i)
+            (bases.at(i).top ? result.places : inner) << "s:" + bases.at(i).source + "|" + bases.at(i).title;
+        result.places = result.places + top;
+        for (int i = 0; i < result.places.size(); ++i)
+            if (result.places.at(i).section('|', 1).compare("Notes", Qt::CaseInsensitive) == 0)
+                notes << result.places.at(i).section('|', 0, 0);
+        result.places = result.places + inner + others;
+        result.places.prepend(QString(kTop) + "|Top of your Private section");
+        if (place.isEmpty() && !notes.isEmpty()) {
+            guessed = all && notes.size() == 1 && onlyOnePerson(&http);
+            if (guessed)
+                place = notes.first();
+            result.askPlace = !guessed;
+        }
+    }
+    if (place.isEmpty())
+        place = kTop;
     for (int i = 0; i < job.fresh.size(); ++i) {
         NewNoteResult made;
         if (result.needsParent || !http.timeLeft()) {
-            result.created << notSent(job.fresh.at(i), result.needsParent ? "choose the Notion page for new notes in Settings" : "no time left");
+            result.created << notSent(job.fresh.at(i), result.needsParent ? "choose in Settings where new Notion notes go" : "no time left");
             continue;
         }
-        made = createPage(&http, job.fresh.at(i), topLevel ? QString() : parent, unknown);
-        if (topLevel && (made.status == 400 || made.status == 403)) { // an internal connection
-            topLevel = false;
-            parent = onlyTop;
-            result.needsParent = !isId(parent);
+        made = createPage(&http, job.fresh.at(i), place, unknown);
+        if (guessed && (made.status == 400 || made.status == 403 || made.status == 404)) {
+            guessed = false; // not the user's choice, so the note may go elsewhere
+            place = kTop;
+            --i;
+            continue;
+        }
+        if (place == kTop && (made.status == 400 || made.status == 403)) { // an internal connection
+            place = onlyTop;
+            result.needsParent = place.isEmpty();
             --i; // once more, now under a page
             continue;
         }
+        if (made.status == 404 && place != kTop)
+            result.needsParent = true; // the others would fail too
         result.created << made;
         for (int k = changed.size() - 1; k >= 0 && !made.remote.isEmpty(); --k)
             if (changed.at(k).id == made.remote)
@@ -462,6 +551,8 @@ NotionResult notionFetch(const NotionJob &job)
             if (unknown.at(k).id == made.remote)
                 unknown.removeAt(k);
     }
+
+    result.place = place;
 
     for (int i = 0; i < changed.size(); ++i) {
         if (!http.timeLeft()) {

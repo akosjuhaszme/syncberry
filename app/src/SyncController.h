@@ -31,7 +31,9 @@ class SyncController : public QObject
     Q_PROPERTY(bool hasNotion READ hasNotion NOTIFY tokenChanged)
     // Titles of the pages new notes can go under, and the chosen one (empty if none).
     Q_PROPERTY(QStringList notionPages READ notionPages NOTIFY tokenChanged)
-    Q_PROPERTY(QString notionParent READ notionParent NOTIFY tokenChanged)
+    Q_PROPERTY(QString notionPlace READ notionPlace NOTIFY tokenChanged) // where new notes go, "" if not known yet
+    Q_PROPERTY(int notionPlaceIndex READ notionPlaceIndex NOTIFY tokenChanged)
+    Q_PROPERTY(bool notionAskPlace READ notionAskPlace NOTIFY tokenChanged) // there is a "Notes", but it may not be private
     Q_PROPERTY(bool notionNeedsParent READ notionNeedsParent NOTIFY tokenChanged) // new notes wait for the choice
     // The token is an internal connection's, so only pages shared with it arrive.
     Q_PROPERTY(bool notionShared READ notionShared NOTIFY tokenChanged)
@@ -74,7 +76,9 @@ public:
     bool hasToken() const;
     bool hasNotion() const;
     QStringList notionPages() const;
-    QString notionParent() const;
+    QString notionPlace() const;
+    int notionPlaceIndex() const;
+    bool notionAskPlace() const;
     bool notionNeedsParent() const;
     bool notionShared() const;
     QByteArray notionToken() const;

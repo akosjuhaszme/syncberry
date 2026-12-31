@@ -127,13 +127,13 @@ Page {
                         }
                     }
                     Label {
-                        visible: sync.hasNotion && sync.notionParent != ""
-                        text: qsTr("New notes go under: %1").arg(sync.notionParent)
+                        visible: sync.hasNotion && sync.notionPlace != ""
+                        text: qsTr("New notes go to: %1").arg(sync.notionPlace)
                         multiline: true
                     }
                     Button {
                         visible: sync.hasNotion
-                        text: qsTr("Notion page for new notes")
+                        text: qsTr("Where new Notion notes go")
                         enabled: !sync.busy && sync.notionPages.length > 0
                         onClicked: settingsPage.parentRequested()
                     }

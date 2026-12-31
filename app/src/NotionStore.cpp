@@ -196,6 +196,8 @@ void NotionStore::fillJob(NotionJob *job, QString *log)
     bringNotes(log);
     job->fresh = m_inbox.take(log);
     job->parent = m_settings.value("notionParent").toString().section('|', 0, 0);
+    if (!job->parent.isEmpty() && job->parent != "top" && job->parent.mid(1, 1) != ":")
+        job->parent.prepend("p:"); // only pages could be chosen up to 0.16
     job->choice = SyncChoice::load("notion");
     const QVariantMap nodes = m_settings.value("notionNodes").toMap();
     for (QVariantMap::const_iterator it = nodes.constBegin(); it != nodes.constEnd(); ++it)

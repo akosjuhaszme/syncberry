@@ -22,7 +22,13 @@ static const char *kText = "44444444-4444-4444-4444-444444444444";
 
 static const char *kBase = "55555555-5555-5555-5555-555555555555";
 
+static const char *kNotes = "77777777-7777-7777-7777-777777777777";
+static const char *kSource = "88888888-8888-8888-8888-888888888888";
+
 static struct {
+    int notes;             // databases called "Notes"
+    int people;            // in the workspace, 0 = not to be told
+    int inNotes;           // status for a new page there
     QByteArray otherIn;    // what kOther is in
     int baseStatus, asked; // the database kBase
     bool internal;         // the token may not make top-level pages
@@ -48,16 +54,31 @@ TlsHttpResult tlsHttpRequest(const std::string &method, const std::string &, con
 {
     TlsHttpResult r;
     r.status = 200;
-    if (path == "/v1/pages") {
+    if (path == "/v1/search" && body.find("\"data_source\"") != std::string::npos) {
+        r.body = "{\"results\":[";
+        for (int i = 0; i < notion.notes; ++i) // the data source has another name than its database
+            r.body += std::string(i ? "," : "") + "{\"object\":\"data_source\",\"id\":\"" + (i ? kBase : kSource)
+                + "\",\"title\":[{\"plain_text\":\"New data source\"}],\"parent\":{\"type\":\"database_id\",\"database_id\":\"" + kNotes
+                + "\"},\"database_parent\":{\"type\":\"workspace\",\"workspace\":true}}";
+        r.body += "],\"has_more\":false}";
+    } else if (path == std::string("/v1/databases/") + kNotes) {
+        r.body = "{\"object\":\"database\",\"title\":[{\"plain_text\":\"notes\"}],\"parent\":{\"type\":\"workspace\",\"workspace\":true}}";
+    } else if (path.find("/v1/users?") == 0) {
+        r.status = notion.people ? 200 : 403;
+        r.body = "{\"results\":[{\"type\":\"bot\"}";
+        for (int i = 0; i < notion.people; ++i)
+            r.body += ",{\"type\":\"person\"}";
+        r.body += "],\"has_more\":false}";
+    } else if (path == "/v1/pages") {
         CHECK(method == "POST");
         notion.posts << QByteArray(body.data(), int(body.size()));
-        r.status = notion.internal && notion.posts.last().contains("workspace") ? 400 : notion.status;
+        r.status = notion.internal && notion.posts.last().contains("workspace") ? 400 : notion.posts.last().contains(kSource) ? notion.inNotes : notion.status;
         r.body = r.status != 200 ? std::string("{}") : pageJson(notion.posts.last().contains("Shopping") ? kNew : kText, "Shopping", "workspace");
         if (r.status == 200 && notion.posts.last().contains("Shopping"))
             notion.made = true;
     } else if (path == "/v1/search") {
         r.body = "{\"results\":[" + pageJson(kHome, "Home", "workspace") + "," + pageJson(kOther, "Trip", notion.otherIn.constData())
-            + (notion.made ? "," + pageJson(kNew, "Shopping", "workspace") : std::string()) + "],\"has_more\":false}";
+            + (notion.made ? "," + pageJson(kNew, "Shopping", notion.notes ? (QByteArray("data_source_id\":\"") + kSource + "\",\"database_id\":\"" + kNotes).constData() : "workspace") : std::string()) + "],\"has_more\":false}";
     } else if (path == std::string("/v1/databases/") + kBase) {
         ++notion.asked;
         r.status = notion.baseStatus;
@@ -80,6 +101,9 @@ struct Phone {
     {
         QSettings().clear();
         notion.status = 200;
+        notion.notes = 0;
+        notion.people = 1;
+        notion.inNotes = 200;
         notion.made = false;
         notion.internal = false;
         notion.otherIn = QByteArray("page_id\":\"") + kHome;
@@ -94,6 +118,7 @@ struct Phone {
         NotionJob job;
         job.token = "t";
         job.budgetMs = 60000;
+        job.findPlace = true;
         store.checkPhone(&log);
         store.fillJob(&job, &log);
         last = notionFetch(job);
@@ -146,7 +171,7 @@ static void testSent()
     Phone p;
     p.sync();
     CHECK(notion.posts.isEmpty() && p.remember.books.size() == 3 && p.inbox() != p.builtIn());
-    CHECK(p.last.parents.size() == 2 && p.last.parents.first() == QString(kHome) + "|Home");
+    CHECK(p.last.places.size() == 3 && p.last.place == "top" && p.last.places.at(1) == QString("p:") + kHome + "|Home");
     p.add("Shopping", "milk\nbread");
     p.add("", "Only a text\nmore");
     p.sync();
@@ -194,6 +219,72 @@ static void testWhere()
     q.add("Shopping", "milk");
     q.sync();
     CHECK(notion.posts.size() == 1 && notion.posts.first().contains(kOther) && !q.last.needsParent);
+}
+
+// A database called "Notes".
+static void testNotes()
+{
+    const QString place = QString("s:") + kSource;
+    Phone p;
+    notion.notes = 1;
+    p.sync();
+    CHECK(p.last.place == place && p.last.places.contains(place + "|notes") && !p.last.askPlace);
+    p.add("Shopping", "milk\nbread");
+    p.sync();
+    CHECK(notion.posts.size() == 1 && notion.posts.first().contains("data_source_id") && notion.posts.first().contains(kSource));
+    p.sync(); // it comes back as a row of the database
+    p.sync();
+    CHECK(notion.posts.size() == 1 && p.count("Shopping") == 1 && p.waiting() == 0 && p.last.seen.contains(kNew));
+
+    // The answer got lost: found again in the database.
+    Phone q;
+    q.sync(); // makes the folder
+    notion.notes = 1;
+    q.add("Shopping", "milk\nbread");
+    notion.inNotes = 502;
+    q.sync();
+    CHECK(q.waiting() == 1);
+    notion.made = true;
+    q.sync();
+    CHECK(notion.posts.size() == 1 && q.waiting() == 0 && q.count("Shopping") == 1);
+
+    // Others may see it, or there are two: the user is asked, the note goes where only they see it.
+    for (int i = 0; i < 3; ++i) {
+        Phone r;
+        r.sync(); // makes the folder
+        notion.notes = i == 2 ? 2 : 1;
+        notion.people = i == 2 ? 1 : 2 * i;
+        r.add("Shopping", "milk");
+        r.sync();
+        CHECK(r.last.askPlace && r.last.place == "top" && notion.posts.size() == 1 && notion.posts.first().contains("workspace"));
+    }
+
+    // It takes no pages: not the user's choice, so another place is used.
+    Phone s;
+    s.sync(); // makes the folder
+    notion.notes = 1;
+    notion.inNotes = 400;
+    s.add("Shopping", "milk");
+    s.sync();
+    CHECK(notion.posts.size() == 2 && notion.posts.last().contains("workspace") && s.waiting() == 0);
+
+    // The user's own choice counts, also if it is gone.
+    Phone t;
+    t.sync(); // makes the folder
+    notion.notes = 1;
+    QSettings().setValue("notionParent", "top|Top");
+    t.add("Shopping", "milk");
+    t.sync();
+    CHECK(notion.posts.size() == 1 && notion.posts.first().contains("workspace") && !t.last.askPlace);
+    QSettings().setValue("notionParent", place + "|notes");
+    notion.inNotes = 404;
+    t.add("Second", "x");
+    t.add("Third", "x");
+    t.sync();
+    CHECK(notion.posts.size() == 2 && t.last.needsParent && t.waiting() == 2 && t.log.contains("gone"));
+    notion.inNotes = 200;
+    t.sync();
+    CHECK(notion.posts.size() == 4 && !t.last.needsParent); // the fake one gives both the same id
 }
 
 static void testRefused()
@@ -465,6 +556,7 @@ int main(int argc, char **argv)
     testSent();
     testTag();
     testWhere();
+    testNotes();
     testRefused();
     testLostAnswer();
     testKept();

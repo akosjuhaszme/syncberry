@@ -20,13 +20,13 @@ NavigationPane {
         },
         SystemListDialog {
             id: parentDialog
-            title: qsTr("New notes go under this Notion page")
+            title: qsTr("New Notion notes go to")
             selectionMode: ListSelectionMode.Single
-            // Titles of the pages shared with the connection, as of the last sync.
+            // Databases and pages, as of the last sync.
             function choose() {
                 clearList();
                 for (var i = 0; i < sync.notionPages.length; i++)
-                    appendItem(sync.notionPages[i], true, sync.notionPages[i] == sync.notionParent);
+                    appendItem(sync.notionPages[i], true, i == sync.notionPlaceIndex);
                 show();
             }
             onFinished: {
@@ -206,15 +206,15 @@ NavigationPane {
                     multiline: true
                 }
                 Button {
-                    visible: sync.notionNeedsParent && sync.notionPages.length > 0
-                    text: qsTr("Choose the Notion page for new notes")
+                    visible: (sync.notionNeedsParent || sync.notionAskPlace) && sync.notionPages.length > 0
+                    text: qsTr("Choose where new Notion notes go")
                     enabled: !sync.busy
                     onClicked: parentDialog.choose()
                 }
                 Label {
                     visible: (sync.hasNotion && !sync.notionWaits) || (sync.hasIcloud && sync.icloudNotes)
                     text: (!sync.hasNotion || sync.notionWaits ? ""
-                           : sync.notionFolder != "" ? qsTr("Your Notion notes are in Remember under Notes, in the folder \"%1\". What you add there goes to Notion with the next sync.").arg(sync.notionFolder)
+                           : sync.notionFolder != "" ? qsTr("Your Notion notes are in Remember under Notes, in the folder \"%1\". What you add there goes to Notion with the next sync%2.").arg(sync.notionFolder).arg(sync.notionPlace != "" ? qsTr(", to \"%1\"").arg(sync.notionPlace) : "")
                            : qsTr("Your Notion notes come to Remember under Notes. To send a new one there, write #notion in it."))
                         + (sync.hasNotion && !sync.notionWaits && sync.hasIcloud && sync.icloudNotes ? "\n" : "")
                         + (!(sync.hasIcloud && sync.icloudNotes) ? ""

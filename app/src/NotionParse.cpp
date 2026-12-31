@@ -16,6 +16,16 @@ QString notionParent(const QVariantMap &m)
     return QString();
 }
 
+QString notionTitle(const QVariantMap &m)
+{
+    QString title;
+    const QVariantList parts = m.value("title").toList();
+    for (int i = 0; i < parts.size(); ++i)
+        title += parts.at(i).toMap().value("plain_text").toString();
+    title = title.simplified();
+    return title.isEmpty() ? QString("Untitled") : title;
+}
+
 NotionPage notionParsePage(const QVariantMap &m)
 {
     NotionPage p;
